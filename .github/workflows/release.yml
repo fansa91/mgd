@@ -46,6 +46,63 @@ jobs:
           go-version: "1.27.4"
           cache: true
 
+      - name: System info
+        shell: bash
+        run: |
+          {
+            echo "## 🖥️ 构建环境信息 (${{ matrix.os }} / ${{ matrix.goos }}-${{ matrix.goarch }})"
+            echo ""
+            echo "**操作系统**"
+            echo '```'
+            if [ "${{ matrix.goos }}" = "windows" ]; then
+              systeminfo 2>/dev/null | grep -iE "OS Name|OS Version|System Type|Total Physical Memory" || echo "Windows"
+            else
+              uname -a
+              if [ -f /etc/os-release ]; then cat /etc/os-release | grep -E "^(NAME|VERSION)="; fi
+            fi
+            echo '```'
+            echo ""
+            echo "**CPU**"
+            echo '```'
+            if [ "${{ matrix.goos }}" = "windows" ]; then
+              echo "Processors: $(nproc 2>/dev/null || echo 2)"
+              wmic cpu get name 2>/dev/null | head -3 || echo "CPU info unavailable"
+            elif [ "${{ matrix.goos }}" = "darwin" ]; then
+              sysctl -n machdep.cpu.brand_string 2>/dev/null || echo "Apple Silicon"
+              echo "Cores: $(sysctl -n hw.ncpu 2>/dev/null)"
+            else
+              lscpu | grep -iE "Model name|^CPU\(s\)|Architecture|Thread|Core|MHz" | head -10 || cat /proc/cpuinfo | grep "model name" | head -1
+              echo "Cores: $(nproc)"
+            fi
+            echo '```'
+            echo ""
+            echo "**内存**"
+            echo '```'
+            if [ "${{ matrix.goos }}" = "darwin" ]; then
+              echo "Total: $(sysctl -n hw.memsize 2>/dev/null | awk '{printf \"%.1f GB\", $1/1024/1024/1024}')"
+            elif [ "${{ matrix.goos }}" = "windows" ]; then
+              wmic computersystem get TotalPhysicalMemory 2>/dev/null | head -3 || echo "Memory info unavailable"
+            else
+              free -h
+            fi
+            echo '```'
+            echo ""
+            echo "**磁盘**"
+            echo '```'
+            df -h 2>/dev/null || echo "Disk info unavailable"
+            echo '```'
+            echo ""
+            echo "**CPU使用率/负载**"
+            echo '```'
+            uptime 2>/dev/null || echo "Load info unavailable"
+            echo '```'
+            echo ""
+            echo "**Go 版本**"
+            echo '```'
+            go version
+            echo '```'
+          } >> $GITHUB_STEP_SUMMARY
+
       - name: Get version
         id: ver
         shell: bash
@@ -106,6 +163,37 @@ jobs:
       - name: List files
         run: ls -la ./dist/
 
+      - name: Build environment summary
+        shell: bash
+        run: |
+          {
+            echo "## 🖥️ 发布构建环境"
+            echo ""
+            echo "**发布主机**：${{ runner.os }} ($(uname -m))"
+            echo ""
+            echo "**CPU**"
+            echo '```'
+            lscpu | grep -iE "Model name|^CPU\(s\)|Architecture" | head -5 || echo "unknown"
+            echo '```'
+            echo ""
+            echo "**内存**"
+            echo '```'
+            free -h
+            echo '```'
+            echo ""
+            echo "**磁盘**"
+            echo '```'
+            df -h /
+            echo '```'
+            echo ""
+            echo "**构建产物**"
+            echo '```'
+            for f in ./dist/*; do
+              printf "%-40s %s\n" "$(basename $f)" "$(du -h $f | cut -f1)"
+            done
+            echo '```'
+          } >> $GITHUB_STEP_SUMMARY
+
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
@@ -142,6 +230,18 @@ jobs:
             - 🏷️ MP4/M4A 标签写入（mutagen 兼容）
             - 🔐 二维码/短信登录（网易云/QQ/酷狗）
             - 📋 API 文档详见 `api.md`
+
+            ### 构建产物
+
+            | 文件 | 平台 | 架构 |
+            |------|------|------|
+            | `mgd-${VERSION}-linux-amd64` | Linux | x86_64 |
+            | `mgd-${VERSION}-linux-arm64` | Linux | ARM64 |
+            | `mgd-${VERSION}-darwin-amd64` | macOS | Intel |
+            | `mgd-${VERSION}-darwin-arm64` | macOS | Apple Silicon |
+            | `mgd-${VERSION}-windows-amd64.exe` | Windows | x86_64 |
+
+            > 详细的构建机 CPU / 内存 / 硬盘信息见本仓库的 [Actions 运行记录](https://github.com/fansa91/mgd/actions)。
           files: ./dist/*
           draft: false
           prerelease: false
