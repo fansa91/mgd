@@ -8,8 +8,8 @@
 *.lrc
 # 配置文件中的敏感信息（如有 token 等）
 config.json
-# 构建产物
-mgd
+# 构建产物（仅根目录二进制，不影响 cmd/mgd 源码目录）
+/mgd
 *.exe
 # 临时文件
 *.tmp
