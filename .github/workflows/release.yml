@@ -1,0 +1,146 @@
+name: Build & Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag name (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        arch: [amd64, arm64]
+        exclude:
+          - os: macos-latest
+            arch: arm64
+          - os: windows-latest
+            arch: arm64
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache: true
+
+      - name: Get version
+        id: version
+        run: |
+          TAG=${GITHUB_REF_NAME}
+          if [ -z "$TAG" ]; then TAG=${{ github.event.inputs.tag }}; fi
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "version=${TAG#v}" >> $GITHUB_OUTPUT
+
+      - name: Build
+        env:
+          CGO_ENABLED: 0
+        run: |
+          VERSION=${{ steps.version.outputs.version }}
+          BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          GIT_COMMIT=$(git rev-parse --short HEAD)
+          ldflags="-s -w -X 'main.version=${VERSION}' -X 'main.buildTime=${BUILD_TIME}' -X 'main.gitCommit=${GIT_COMMIT}'"
+          OS=${{ matrix.os }}
+          ARCH=${{ matrix.arch }}
+          case $OS in
+            ubuntu-latest) GOOS=linux ;;
+            windows-latest) GOOS=windows ;;
+            macos-latest) GOOS=darwin ;;
+          esac
+          case $ARCH in
+            amd64) GOARCH=amd64 ;;
+            arm64) GOARCH=arm64 ;;
+          esac
+          if [ "$GOOS" = "windows" ]; then
+            EXT=".exe"
+          else
+            EXT=""
+          fi
+          OUT="mgd-${VERSION}-${GOOS}-${ARCH}${EXT}"
+          echo "output=$OUT" >> $GITHUB_OUTPUT
+          go build -ldflags "$ldflags" -o "$OUT" ./cmd/mgd/
+          echo "Built: $OUT ($(du -h $OUT | cut -f1))"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.tag }}-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ steps.build.outputs.output }}
+          retention-days: 30
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Get version
+        id: version
+        run: |
+          TAG=${GITHUB_REF_NAME}
+          if [ -z "$TAG" ]; then TAG=${{ github.event.inputs.tag }}; fi
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ./dist
+          pattern: ${{ steps.version.outputs.tag }}-*
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.tag }}
+          body: |
+            ## ${steps.version.outputs.tag}
+
+            ### 使用方法
+
+            ```bash
+            ./mgd -p kugou -k "周杰伦 晴天"
+            ./mgd -p netease -mv 58049 -mvo ./mv/
+            ./mgd -p kuwo -t album -k "叶惠美"
+            ./mgd -p migu -mvk "晴天"
+            ```
+
+            ### 支持平台
+
+            | 平台 | 音质 | 免登录 |
+            |------|------|--------|
+            | 酷狗 kugou | 128k/320k/flac | ✅ 128k |
+            | 酷我 kuwo | 128k/320k/flac(Hi-Res) | ✅ 320k/FLAC |
+            | 咪咕 migu | 128k/FLAC/M4A | ✅ 128k |
+            | 汽水 soda | AAC/M4A | ✅ 257k |
+            | 网易云 netease | MP3/FLAC | ❌ 需登录 |
+            | QQ 音乐 qq | MP3/OGG | ❌ 需登录 |
+
+            ### 功能特性
+
+            - 🎵 6 平台音乐搜索与下载
+            - 💿 专辑与歌单批量下载
+            - 🎬 MV 下载（网易云/咪咕/酷狗/酷我）
+            - 🏷️ MP4/M4A 标签写入（mutagen 兼容）
+            - 🔐 二维码/短信登录（网易云/QQ/酷狗）
+            - 📋 API 文档详见 `api.md`
+
+            ### 构建信息
+
+            - 语言：Go 1.27.4
+            - 构建时间：${{ steps.version.outputs.build_time }}
+            - 提交：${{ steps.version.outputs.git_commit }}
+          files: ./dist/*
+          draft: false
+          prerelease: false
+          generate_release_notes: false
