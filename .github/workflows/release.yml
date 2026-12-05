@@ -16,13 +16,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        arch: [amd64, arm64]
-        exclude:
-          - os: macos-latest
-            arch: arm64
+        include:
+          - os: ubuntu-latest
+            goos: linux
+            goarch: amd64
+          - os: ubuntu-latest
+            goos: linux
+            goarch: arm64
           - os: windows-latest
-            arch: arm64
+            goos: windows
+            goarch: amd64
+          - os: macos-latest
+            goos: darwin
+            goarch: amd64
+          - os: macos-latest
+            goos: darwin
+            goarch: arm64
 
     steps:
       - name: Checkout code
@@ -35,6 +44,7 @@ jobs:
           cache: true
 
       - name: Get version
+        id: ver
         shell: bash
         run: |
           TAG=${GITHUB_REF_NAME}
@@ -43,40 +53,29 @@ jobs:
           echo "version=${TAG#v}" >> $GITHUB_OUTPUT
 
       - name: Build
+        id: build
         shell: bash
         env:
-          CGO_ENABLED: 0
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
         run: |
-          VERSION=${{ steps.version.outputs.version }}
+          VERSION=${{ steps.ver.outputs.version }}
           BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           GIT_COMMIT=$(git rev-parse --short HEAD)
-          ldflags="-s -w -X 'main.version=${VERSION}' -X 'main.buildTime=${BUILD_TIME}' -X 'main.gitCommit=${GIT_COMMIT}'"
-          OS=${{ matrix.os }}
-          ARCH=${{ matrix.arch }}
-          case $OS in
-            ubuntu-latest) GOOS=linux ;;
-            windows-latest) GOOS=windows ;;
-            macos-latest) GOOS=darwin ;;
-          esac
-          case $ARCH in
-            amd64) GOARCH=amd64 ;;
-            arm64) GOARCH=arm64 ;;
-          esac
-          if [ "$GOOS" = "windows" ]; then
-            EXT=".exe"
-          else
-            EXT=""
-          fi
-          OUT="mgd-${VERSION}-${GOOS}-${ARCH}${EXT}"
-          echo "output=$OUT" >> $GITHUB_OUTPUT
-          go build -ldflags "$ldflags" -o "$OUT" ./cmd/mgd
-          echo "Built: $OUT"
+          LDFLAGS="-s -w -X main.version=${VERSION} -X main.buildTime=${BUILD_TIME} -X main.gitCommit=${GIT_COMMIT}"
+          EXT=""
+          if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
+          OUT="mgd-${VERSION}-${GOOS}-${GOARCH}${EXT}"
+          echo "out=$OUT" >> $GITHUB_OUTPUT
+          go build -ldflags "$LDFLAGS" -o "$OUT" ./cmd/mgd
+          ls -la "$OUT"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.version.outputs.tag }}-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ steps.build.outputs.output }}
+          name: ${{ steps.ver.outputs.tag }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ steps.build.outputs.out }}
           retention-days: 30
 
   release:
@@ -87,7 +86,8 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Get version
-        id: version
+        id: ver
+        shell: bash
         run: |
           TAG=${GITHUB_REF_NAME}
           if [ -z "$TAG" ]; then TAG=${{ github.event.inputs.tag }}; fi
@@ -97,15 +97,19 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: ./dist
-          pattern: ${{ steps.version.outputs.tag }}-*
+          pattern: ${{ steps.ver.outputs.tag }}-*
+          merge-multiple: true
+
+      - name: List files
+        run: ls -la ./dist/
 
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          name: ${{ steps.version.outputs.tag }}
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: ${{ steps.ver.outputs.tag }}
           body: |
-            ## ${{ steps.version.outputs.tag }}
+            ## ${{ steps.ver.outputs.tag }}
 
             ### 使用方法
 
@@ -135,10 +139,6 @@ jobs:
             - 🏷️ MP4/M4A 标签写入（mutagen 兼容）
             - 🔐 二维码/短信登录（网易云/QQ/酷狗）
             - 📋 API 文档详见 `api.md`
-
-            ### 构建信息
-
-            - 语言：Go 1.27.4
           files: ./dist/*
           draft: false
           prerelease: false
