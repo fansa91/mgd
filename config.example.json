@@ -1,0 +1,44 @@
+{
+  "platforms": {
+    "kugou": {
+      "baseURL": "https://gateway.kugou.com",
+      "cookie": "token=xxxx; userid=123456; t1=xxxx",
+      "isLite": true,
+      "device": {
+        "guid": "b82ff3b0a7f0e5be3afb7b49d86f9462",
+        "mid": "257209975551472731454145626970233521921",
+        "dfid": "4Wyhlb2dLjgY10MWH14ga5RV",
+        "dev": "POGQMDUEPH",
+        "mac": "QT:72:7D:CW:JW:0W"
+      }
+    },
+
+    "netease": {
+      "baseURL": "http://music.163.com",
+      "cookie": "NMTID=...; NeteaseCloudMusicToken=..."
+    },
+
+    "qq": {
+      "baseURL": "https://c.y.qq.com",
+      "cookie": "qqmusic_openid=...; qqmusic_uin=..."
+    },
+
+    "kuwo": {
+      "baseURL": "https://mobi.kuwo.cn"
+    }
+  },
+
+  "default": {
+    "saveDir": ".",
+    "index": 1,
+    "fileName": "{artist} - {title}",
+    "fileNameTemplate": "{artist} - {title}",
+    "albumFileName": "{artist} - {title}",
+    "lyric": false,
+    "lrcFile": false,
+    "trackPrefix": false,
+    "quality": "128",
+    "albumDir": true,
+    "albumInterval": 2
+  }
+}

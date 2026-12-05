@@ -1,0 +1,15 @@
+# 下载的测试音频文件
+*.ogg
+*.m4a
+*.mp3
+*.mp4
+*.flac
+*.wav
+*.lrc
+# 配置文件中的敏感信息（如有 token 等）
+config.json
+# 构建产物
+mgd
+*.exe
+# 临时文件
+*.tmp

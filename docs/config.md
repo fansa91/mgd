@@ -1,0 +1,117 @@
+# 配置说明
+
+`config.example.json` 是可直接使用的配置模板（纯 JSON，无注释）。
+本文件逐项解释每个字段。
+
+## 优先级
+
+```
+命令行参数  >  配置文件  >  内置默认值
+```
+
+只有**显式写出的**命令行参数才会覆盖配置文件。程序用 `flag.Visit` 区分
+「没传这个参数」和「显式传了 false / 0」，所以：
+
+```bash
+# 配置里 isLite=true
+mgd -p kugou ...              # 沿用配置 -> 概念版
+mgd -p kugou -is-lite=false ... # 显式覆盖 -> 标准版
+```
+
+## platforms
+
+每个平台一个对象。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `baseURL` | string | 接口地址。留空会用内置默认值 |
+| `cookie` | string | 登录会话。酷狗的会在登录成功后自动写入 |
+| `isLite` | bool | 酷狗概念版开关。登录成功后自动写成 `true` |
+| `device` | object | 设备身份，登录成功后自动写入 |
+
+### kugou.device
+
+| 字段 | 说明 |
+|---|---|
+| `guid` | 设备 GUID（md5） |
+| `mid` | 设备 MID（md5 的十进制） |
+| `dfid` | 设备指纹 ID，注册设备后由服务端下发 |
+| `dev` | 设备型号标识 |
+| `mac` | 模拟 MAC 地址 |
+
+> **别手动删这个字段。** 短信验证码与设备绑定 —— 换了设备，已发的验证码就失效了。
+> 发码和用码必须是同一台「设备」。
+
+## default
+
+所有平台的通用默认值。
+
+| 字段 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `saveDir` | string | `"."` | 下载目录。`.` 表示当前路径 |
+| `index` | int | `1` | 默认选中的歌曲序号 |
+| `fileName` | string | `"{artist} - {title}"` | 单曲文件名模板 |
+| `fileNameTemplate` | string | — | `fileName` 的别名，两者都认，优先用这个 |
+| `albumFileName` | string | `"{artist} - {title}"` | 专辑内单曲的文件名模板 |
+| `lyric` | bool | `false` | 获取歌词并写入标签（含翻译） |
+| `lrcFile` | bool | `false` | 额外写同名 `.lrc` 边车文件（逐字格式） |
+| `trackPrefix` | bool | `false` | 文件名加音轨号前缀（`"01 - "`） |
+| `quality` | string | `"128"` | 默认音质，见下 |
+| `albumDir` | bool | `true` | 专辑下载放进 `<保存目录>/<专辑名>/` |
+| `albumInterval` | int | `2` | 专辑队列下载间隔秒数（防限流） |
+
+### 文件名占位符
+
+| 占位符 | 含义 |
+|---|---|
+| `{artist}` | 艺术家 |
+| `{title}` | 标题 |
+| `{album}` | 专辑名 |
+| `{platform}` | 平台名 |
+
+非法字符（`/ \ : * ? " < > |`）会自动替换成 `_`。
+
+### 音质取值
+
+| 值 | 码率 | 容器 | 明文 | 说明 |
+|---|---|---|---|---|
+| `128` | 128k | Ogg Vorbis | 是 | 默认 |
+| `320` | 320k | Ogg Vorbis | 是 | |
+| `flac` | ~900k | FLAC | 是 | 无损 |
+| `high` | ~1600k | FLAC 24-bit | 是 | Hi-Res |
+| `multitrack` | — | MKV | 是 | 多声部独立轨道（约 54 MB） |
+| `magic_piano` | 192k | MP3 | 是 | AI 钢琴伴奏 |
+| `magic_acappella` | 192k | MKV | 是 | AI 纯人声 |
+| `magic_subwoofer` | 192k | MP3 | 是 | AI 低音/鼓点 |
+| `magic_ancient` | 192k | MP3 | 是 | AI 尤克里里风格伴奏 |
+| `magic_dj` | 192k | MP3 | 是 | AI DJ 风格伴奏 |
+| `magic_surnay` | 192k | MP3 | 是 | AI 苏纳笛风格伴奏 |
+
+## 目录结构
+
+默认（`saveDir: "."`、`albumDir: true`）：
+
+```
+当前目录/
+├── 周杰伦 - 晴天.ogg              ← 单曲
+└── 叶惠美/                        ← 专辑
+    ├── 01 - 周杰伦 - 以父之名.ogg
+    ├── 02 - 周杰伦 - 懦夫.ogg
+    └── ...
+```
+
+`albumDir: false`（或命令行 `-flat`）时，专辑歌曲直接放在保存目录。
+
+## 登录后自动写入的字段
+
+用 `-qr`（扫码）登录成功后，程序会自动更新 `config.json` 对应平台的 `cookie`：
+
+| 平台 | 命令 | 写入的 Cookie 形态 |
+|---|---|---|
+| kugou | `-qr` | `token=...; userid=...; t1=...` + `device` + `isLite=true` |
+| qq | `-qr -p qq` | `p_skey=...; uin=...`（手机 QQ 扫码） |
+| netease | `-qr -p netease` | `NetsiteMusicToken=...; NeteaseCloudMusicToken=...`（网易云 App 扫码） |
+
+酷狗扫码额外写 `isLite: true` 和 `device`（概念版 + 设备身份）。即使发短信失败，设备身份也会落盘 —— 因为下一步用验证码登录必须用同一个设备。
+
+终端二维码：不带 `-qr-file` 时直接渲染块字符（█ ▀ ▄）；带 `-qr-file` 时写文件（酷狗/QQ 写 PNG，网易云写文本），终端不再渲染。
