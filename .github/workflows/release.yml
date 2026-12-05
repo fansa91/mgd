@@ -35,7 +35,7 @@ jobs:
           cache: true
 
       - name: Get version
-        id: version
+        shell: bash
         run: |
           TAG=${GITHUB_REF_NAME}
           if [ -z "$TAG" ]; then TAG=${{ github.event.inputs.tag }}; fi
@@ -43,6 +43,7 @@ jobs:
           echo "version=${TAG#v}" >> $GITHUB_OUTPUT
 
       - name: Build
+        shell: bash
         env:
           CGO_ENABLED: 0
         run: |
@@ -104,7 +105,7 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: ${{ steps.version.outputs.tag }}
           body: |
-            ## ${steps.version.outputs.tag}
+            ## ${{ steps.version.outputs.tag }}
 
             ### 使用方法
 
@@ -138,8 +139,6 @@ jobs:
             ### 构建信息
 
             - 语言：Go 1.27.4
-            - 构建时间：${{ steps.version.outputs.build_time }}
-            - 提交：${{ steps.version.outputs.git_commit }}
           files: ./dist/*
           draft: false
           prerelease: false
