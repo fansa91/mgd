@@ -69,8 +69,8 @@ jobs:
           fi
           OUT="mgd-${VERSION}-${GOOS}-${ARCH}${EXT}"
           echo "output=$OUT" >> $GITHUB_OUTPUT
-          go build -ldflags "$ldflags" -o "$OUT" ./cmd/mgd/
-          echo "Built: $OUT ($(du -h $OUT | cut -f1))"
+          go build -ldflags "$ldflags" -o "$OUT" ./cmd/mgd
+          echo "Built: $OUT"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
