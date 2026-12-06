@@ -2,13 +2,13 @@ package client
 
 import (
 	"encoding/json"
-	"io"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
-	"sort"
 )
 
 // MVClient 提供各平台 MV 下载能力。
@@ -91,12 +91,12 @@ func (m *MVClient) searchKugouMV(keyword string) ([]MVInfo, error) {
 	var data struct {
 		Data struct {
 			Lists []struct {
-				MvName string `json:"MvName"`
-				MvHash string `json:"MvHash"`
-				AudioID string `json:"AudioID"`
+				MvName     string `json:"MvName"`
+				MvHash     string `json:"MvHash"`
+				AudioID    string `json:"AudioID"`
 				SingerName string `json:"SingerName"`
-				Duration int `json:"Duration"`
-				ImgURL string `json:"ImgURL"`
+				Duration   int    `json:"Duration"`
+				ImgURL     string `json:"ImgURL"`
 			} `json:"lists"`
 		} `json:"data"`
 	}
@@ -250,7 +250,7 @@ func (m *MVClient) searchMiguMV(keyword string) ([]MVInfo, error) {
 	defer resp.Body.Close()
 
 	var data struct {
-		Code string `json:"code"`
+		Code         string `json:"code"`
 		MVResultData struct {
 			Result []struct {
 				ID       string `json:"id"`
@@ -267,10 +267,10 @@ func (m *MVClient) searchMiguMV(keyword string) ([]MVInfo, error) {
 	var out []MVInfo
 	for _, v := range data.MVResultData.Result {
 		out = append(out, MVInfo{
-			ID:      v.ID,
-			Title:   v.Name,
-			Artist:  v.Artist,
-			Format:  "mp4",
+			ID:       v.ID,
+			Title:    v.Name,
+			Artist:   v.Artist,
+			Format:   "mp4",
 			CoverURL: v.Cover,
 		})
 	}
@@ -421,8 +421,8 @@ func (m *MVClient) getKuwoMVURL(rid string) (*MVInfo, error) {
 		return nil, fmt.Errorf("酷我 rid=%s 无 MV（可能该歌曲没有 MV）", rid)
 	}
 	return &MVInfo{
-		ID:   rid,
-		URL:  data.URL,
+		ID:     rid,
+		URL:    data.URL,
 		Format: "mp4",
 	}, nil
 }
@@ -531,8 +531,8 @@ func (m *MVClient) getQQMVURL(mvID string) (*MVInfo, error) {
 		return nil, fmt.Errorf("QQ 音乐 MV %s 无播放地址（可能需要登录/VIP）", mvID)
 	}
 	return &MVInfo{
-		ID:   mvID,
-		URL:  bestURL,
+		ID:     mvID,
+		URL:    bestURL,
 		Format: "mp4",
 	}, nil
 }

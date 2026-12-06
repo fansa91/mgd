@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -155,6 +156,128 @@ func (d *Downloader) Download(song client.Song, saveDir string) (string, error) 
 	return savePath, nil
 }
 
+// StreamDownloadToPath 把 URL 流式下载到 destPath（临时文件 + 原子改名 + 重试）。
+//
+// 与音频 Download 不同：
+//   - 不加 ID3/标签（MV 是视频，不需要标签）
+//   - 支持指数退避重试（最多 3 次，处理网络闪断）
+//   - 校验 Content-Length（如果服务端声明了，且实际写入不匹配则报错）
+//   - 全程流式写入，不把整个文件读进内存
+//
+// 返回实际写入的字节数。
+func (d *Downloader) StreamDownloadToPath(url, destPath string) (int64, error) {
+	if url == "" {
+		return 0, fmt.Errorf("URL 为空")
+	}
+	if destPath == "" {
+		return 0, fmt.Errorf("目标路径为空")
+	}
+
+	tmpPath := destPath + ".part"
+	const maxRetries = 3
+	var lastErr error
+
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		if attempt > 0 {
+			backoff := time.Duration(1<<uint(attempt-1)) * 2 * time.Second // 2s, 4s, 8s
+			fmt.Printf("  重试 %d/%d（等待 %s）...\n", attempt, maxRetries, backoff)
+			time.Sleep(backoff)
+		}
+
+		written, attemptErr := d.streamOnce(url, tmpPath)
+		if attemptErr == nil {
+			// 成功：原子改名
+			if err := os.Rename(tmpPath, destPath); err != nil {
+				return 0, fmt.Errorf("重命名文件: %w", err)
+			}
+			return written, nil
+		}
+		// 失败：清理半成品，记录错误
+		os.Remove(tmpPath)
+		lastErr = attemptErr
+		if isNetworkErr(attemptErr) && attempt < maxRetries {
+			continue
+		}
+		return 0, attemptErr
+	}
+	return 0, fmt.Errorf("重试 %d 次后仍失败: %w", maxRetries, lastErr)
+}
+
+// streamOnce 单次流式下载。成功时调用方负责 Rename；失败时 tmpPath 会被清理。
+func (d *Downloader) streamOnce(url, tmpPath string) (int64, error) {
+	tmp, err := os.Create(tmpPath)
+	if err != nil {
+		return 0, fmt.Errorf("创建临时文件: %w", err)
+	}
+
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		tmp.Close()
+		return 0, err
+	}
+	req.Header.Set("User-Agent", client.DefaultUA)
+
+	resp, err := d.httpClient.Do(req)
+	if err != nil {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return 0, fmt.Errorf("请求失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		tmp.Close()
+		os.Remove(tmpPath)
+		return 0, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(body))
+	}
+
+	// 校验 Content-Length
+	var contentLength int64
+	if cl := resp.Header.Get("Content-Length"); cl != "" {
+		if v, err := strconv.ParseInt(cl, 10, 64); err == nil {
+			contentLength = v
+		}
+	}
+
+	written, err := io.Copy(tmp, resp.Body)
+	if err != nil {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return 0, fmt.Errorf("写入数据: %w", err)
+	}
+	if written == 0 {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return 0, fmt.Errorf("下载内容为空")
+	}
+	if contentLength > 0 && written != contentLength {
+		// 内容不完整：清理并报错
+		tmp.Close()
+		os.Remove(tmpPath)
+		return 0, fmt.Errorf("内容不完整（期望 %d 字节，实际 %d 字节）", contentLength, written)
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpPath)
+		return 0, fmt.Errorf("关闭文件: %w", err)
+	}
+	return written, nil
+}
+
+// isNetworkErr 判断是否为可重试的网络错误。
+func isNetworkErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	// 常见网络错误关键词
+	errStr := strings.ToLower(err.Error())
+	for _, kw := range []string{"connection reset", "timeout", "eof", "dns", "connection refused", "temporary"} {
+		if strings.Contains(errStr, kw) {
+			return true
+		}
+	}
+	return false
+}
+
 // fetchCover 下载封面图片。
 func (d *Downloader) fetchCover(coverURL string) ([]byte, string, error) {
 	req, err := http.NewRequest(http.MethodGet, coverURL, nil)
@@ -177,21 +300,26 @@ func (d *Downloader) fetchCover(coverURL string) ([]byte, string, error) {
 		return nil, "", err
 	}
 
-	// 从 Content-Type 或 URL 推断 MIME 类型
+	// 从 Content-Type 推断 MIME 类型；未声明或为 octet-stream 时用字节嗅探回退
 	mime := resp.Header.Get("Content-Type")
+	if idx := strings.Index(mime, ";"); idx >= 0 {
+		mime = strings.TrimSpace(mime[:idx])
+	}
 	if mime == "" || mime == "application/octet-stream" {
-		if strings.HasSuffix(strings.ToLower(coverURL), ".png") {
+		if sniffed := http.DetectContentType(data); sniffed != "application/octet-stream" {
+			mime = sniffed
+		} else if strings.HasSuffix(strings.ToLower(coverURL), ".png") || isPNG(data) {
 			mime = "image/png"
 		} else {
 			mime = "image/jpeg"
 		}
 	}
-	// 只保留 MIME 类型，去掉参数
-	if idx := strings.Index(mime, ";"); idx >= 0 {
-		mime = strings.TrimSpace(mime[:idx])
-	}
-
 	return data, mime, nil
+}
+
+// isPNG 检查 PNG 魔数。
+func isPNG(data []byte) bool {
+	return len(data) > 8 && data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G'
 }
 
 // BatchDownload 并发下载多首歌曲，返回每首的保存路径或错误。

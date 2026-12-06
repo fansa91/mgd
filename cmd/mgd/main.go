@@ -4,7 +4,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +19,13 @@ var (
 	buildTime = "unknown"
 	gitCommit = "unknown"
 )
+
+// fail 打印错误信息并以退出码 1 结束程序。
+// 统一 57 处 fmt.Printf + os.Exit(1) 样板，也方便将来接入日志 / i18n。
+func fail(format string, args ...any) {
+	fmt.Printf(format, args...)
+	os.Exit(1)
+}
 
 func main() {
 	// 长名 / 简写。别名用同一个 flag.Value 注册，写哪个都改同一个变量。
@@ -80,8 +86,7 @@ func main() {
 	// 加载配置文件
 	cfg, err := client.LoadConfig(configPath)
 	if err != nil {
-		fmt.Printf("加载配置文件失败: %v\n", err)
-		os.Exit(1)
+		fail("加载配置文件失败: %v\n", err)
 	}
 
 	// -meta 是一站式开关：打开歌词 + .lrc 边车 + 音轨号前缀。
@@ -126,8 +131,7 @@ func main() {
 				platform = name
 			}
 		} else {
-			fmt.Println("请指定平台：-platform <qq|netease|kugou>（简写 -p）")
-			os.Exit(1)
+			fail("请指定平台：-platform <qq|netease|kugou>（简写 -p）")
 		}
 	}
 
@@ -179,23 +183,20 @@ func main() {
 			if qrFile != "" {
 				f, err := os.Create(qrFile)
 				if err != nil {
-					fmt.Printf("创建二维码文件失败: %v\n", err)
-					os.Exit(1)
+					fail("创建二维码文件失败: %v\n", err)
 				}
 				defer f.Close()
 				qrOut = f
 			}
 			newCookie, err := kg.LoginWithQRCodeOpts(qrOut, time.Duration(qrWait)*time.Second, qrOut == nil)
 			if err != nil {
-				fmt.Printf("二维码登录失败: %v\n", err)
-				os.Exit(1)
+				fail("二维码登录失败: %v\n", err)
 			}
 			cfg.SetPlatform(platform, baseURL, newCookie, isLite)
 			dev := kg.DeviceState()
 			cfg.SetDevice(platform, &dev)
 			if err := client.SaveConfig(configPath, cfg); err != nil {
-				fmt.Printf("保存配置失败: %v\n", err)
-				os.Exit(1)
+				fail("保存配置失败: %v\n", err)
 			}
 			fmt.Printf("登录成功！Cookie 已保存到 %s\n", configPath)
 			return
@@ -208,21 +209,18 @@ func main() {
 			if qrFile != "" {
 				f, err := os.Create(qrFile)
 				if err != nil {
-					fmt.Printf("创建二维码文件失败: %v\n", err)
-					os.Exit(1)
+					fail("创建二维码文件失败: %v\n", err)
 				}
 				defer f.Close()
 				qrOut = f
 			}
 			newCookie, err := ml.LoginWithQRCode(qrOut, time.Duration(qrWait)*time.Second, qrOut == nil)
 			if err != nil {
-				fmt.Printf("二维码登录失败: %v\n", err)
-				os.Exit(1)
+				fail("二维码登录失败: %v\n", err)
 			}
 			cfg.SetPlatform(platform, baseURL, newCookie, isLite)
 			if err := client.SaveConfig(configPath, cfg); err != nil {
-				fmt.Printf("保存配置失败: %v\n", err)
-				os.Exit(1)
+				fail("保存配置失败: %v\n", err)
 			}
 			fmt.Printf("QQ 音乐登录成功！Cookie 已保存到 %s\n", configPath)
 			return
@@ -235,28 +233,24 @@ func main() {
 			if qrFile != "" {
 				f, err := os.Create(qrFile)
 				if err != nil {
-					fmt.Printf("创建二维码文件失败: %v\n", err)
-					os.Exit(1)
+					fail("创建二维码文件失败: %v\n", err)
 				}
 				defer f.Close()
 				qrOut = f
 			}
 			newCookie, err := ne.LoginWithQRCode(qrOut, time.Duration(qrWait)*time.Second, qrOut == nil)
 			if err != nil {
-				fmt.Printf("二维码登录失败: %v\n", err)
-				os.Exit(1)
+				fail("二维码登录失败: %v\n", err)
 			}
 			cfg.SetPlatform(platform, baseURL, newCookie, isLite)
 			if err := client.SaveConfig(configPath, cfg); err != nil {
-				fmt.Printf("保存配置失败: %v\n", err)
-				os.Exit(1)
+				fail("保存配置失败: %v\n", err)
 			}
 			fmt.Printf("网易云登录成功！Cookie 已保存到 %s\n", configPath)
 			return
 
 		default:
-			fmt.Printf("平台 %s 暂不支持二维码登录（支持: kugou|qq|netease）\n", platform)
-			os.Exit(1)
+			fail("平台 %s 暂不支持二维码登录（支持: kugou|qq|netease）\n", platform)
 		}
 	}
 
@@ -295,8 +289,7 @@ func main() {
 					cfg.SetDevice(platform, &dev)
 					cfg.SetPlatform(platform, baseURL, cookie, isLite)
 					_ = client.SaveConfig(configPath, cfg)
-					fmt.Printf("发送验证码失败: %v\n", err)
-					os.Exit(1)
+					fail("发送验证码失败: %v\n", err)
 				}
 				fmt.Println("验证码已发送，请查收短信。")
 				dev := kg.DeviceState()
@@ -305,8 +298,7 @@ func main() {
 				// 都会沿用概念版，不必再手动加 -lite。
 				cfg.SetPlatform(platform, baseURL, cookie, isLite)
 				if err = client.SaveConfig(configPath, cfg); err != nil {
-					fmt.Printf("保存设备信息失败: %v\n", err)
-					os.Exit(1)
+					fail("保存设备信息失败: %v\n", err)
 				}
 				fmt.Printf("设备信息已保存到 %s，请用 -code <验证码> 完成登录\n", configPath)
 				return
@@ -315,15 +307,13 @@ func main() {
 				newCookie, err = kg.LoginKugou()
 			}
 			if err != nil {
-				fmt.Printf("登录失败: %v\n", err)
-				os.Exit(1)
+				fail("登录失败: %v\n", err)
 			}
 			cfg.SetPlatform(platform, baseURL, newCookie, isLite)
 			dev := kg.DeviceState()
 			cfg.SetDevice(platform, &dev)
 			if err := client.SaveConfig(configPath, cfg); err != nil {
-				fmt.Printf("保存配置失败: %v\n", err)
-				os.Exit(1)
+				fail("保存配置失败: %v\n", err)
 			}
 			fmt.Printf("登录成功！Cookie 已保存到 %s\n", configPath)
 			return
@@ -337,53 +327,43 @@ func main() {
 			switch {
 			case mobile != "" && code != "":
 				if ok, err := ne.CheckPhone(mobile); err != nil {
-					fmt.Printf("检查手机号失败: %v\n", err)
-					os.Exit(1)
+					fail("检查手机号失败: %v\n", err)
 				} else if !ok {
-					fmt.Printf("网易云: 手机号 %s 未注册\n", mobile)
-					os.Exit(1)
+					fail("网易云: 手机号 %s 未注册\n", mobile)
 				}
 				sess, err := ne.SendSms(mobile, ne.Cookie())
 				if err != nil {
-					fmt.Printf("发送验证码失败: %v\n", err)
-					os.Exit(1)
+					fail("发送验证码失败: %v\n", err)
 				}
 				newCookie, err := ne.LoginWithSms(mobile, code, sess)
 				if err != nil {
-					fmt.Printf("登录失败: %v\n", err)
-					os.Exit(1)
+					fail("登录失败: %v\n", err)
 				}
 				cfg.SetPlatform(platform, baseURL, newCookie, isLite)
 				if err := client.SaveConfig(configPath, cfg); err != nil {
-					fmt.Printf("保存配置失败: %v\n", err)
-					os.Exit(1)
+					fail("保存配置失败: %v\n", err)
 				}
 				fmt.Printf("网易云登录成功！Cookie 已保存到 %s\n", configPath)
 				return
 			case mobile != "":
 				// 只发短信，稍后用 -code 完成登录。
 				if ok, err := ne.CheckPhone(mobile); err != nil {
-					fmt.Printf("检查手机号失败: %v\n", err)
-					os.Exit(1)
+					fail("检查手机号失败: %v\n", err)
 				} else if !ok {
-					fmt.Printf("网易云: 手机号 %s 未注册\n", mobile)
-					os.Exit(1)
+					fail("网易云: 手机号 %s 未注册\n", mobile)
 				}
 				if err := ne.SendSmsCodeOnly(mobile); err != nil {
-					fmt.Printf("发送验证码失败: %v\n", err)
-					os.Exit(1)
+					fail("发送验证码失败: %v\n", err)
 				}
 				fmt.Println("网易云验证码已发送，请查收短信。")
 				cfg.SetPlatform(platform, baseURL, ne.Cookie(), isLite)
 				if err := client.SaveConfig(configPath, cfg); err != nil {
-					fmt.Printf("保存会话失败: %v\n", err)
-					os.Exit(1)
+					fail("保存会话失败: %v\n", err)
 				}
 				fmt.Printf("请用 -code <验证码> 完成登录\n")
 				return
 			default:
-				fmt.Println("网易云短信登录需要 -mobile <手机号>（发码）或 -mobile + -code（完成登录）")
-				os.Exit(1)
+				fail("网易云短信登录需要 -mobile <手机号>（发码）或 -mobile + -code（完成登录）")
 			}
 
 		case "qq":
@@ -396,40 +376,34 @@ func main() {
 			case mobile != "" && code != "":
 				newCookie, err := qq.AuthorizeByCode(mobile, code)
 				if err != nil {
-					fmt.Printf("QQ 登录失败: %v\n", err)
-					os.Exit(1)
+					fail("QQ 登录失败: %v\n", err)
 				}
 				cfg.SetPlatform(platform, baseURL, newCookie, isLite)
 				if err := client.SaveConfig(configPath, cfg); err != nil {
-					fmt.Printf("保存配置失败: %v\n", err)
-					os.Exit(1)
+					fail("保存配置失败: %v\n", err)
 				}
 				fmt.Printf("QQ 音乐登录成功！Cookie 已保存到 %s\n", configPath)
 				return
 			case mobile != "":
 				// 只发一次验证码。
 				if err := qq.SendAuthCode(mobile); err != nil {
-					fmt.Printf("QQ 发送验证码失败: %v\n", err)
-					os.Exit(1)
+					fail("QQ 发送验证码失败: %v\n", err)
 				}
 				fmt.Println("QQ 音乐验证码已发送，请查收短信（本步只发一次）。")
 				fmt.Printf("收到后用 -login -p qq -m %s -code <验证码> 完成登录\n", mobile)
 				return
 			default:
-				fmt.Println("QQ 音乐登录需要 -mobile <手机号>（发码）或 -mobile + -code（完成登录）")
-				os.Exit(1)
+				fail("QQ 音乐登录需要 -mobile <手机号>（发码）或 -mobile + -code（完成登录）")
 			}
 
 		default:
-			fmt.Printf("平台 %s 暂不支持验证码登录（支持: kugou|netease|qq）\n", platform)
-			os.Exit(1)
+			fail("平台 %s 暂不支持验证码登录（支持: kugou|netease|qq）\n", platform)
 		}
 	}
 
 	svc := newService(platform, baseURL, isLite, cookie, quality)
 	if svc == nil {
-		fmt.Println("不支持的平台")
-		os.Exit(1)
+		fail("不支持的平台")
 	}
 
 	// 整张专辑下载（队列顺序下载，防限流）
@@ -477,19 +451,16 @@ func main() {
 			}
 			fmt.Printf("正在获取专辑 %s 的歌曲列表 ...\n", albumID)
 			albumSongs, err = ml.AlbumSongs(albumID)
-				platformName = ml.Name()
+			platformName = ml.Name()
 		} else {
-			fmt.Println("该平台暂不支持专辑下载")
-			os.Exit(1)
+			fail("该平台暂不支持专辑下载")
 		}
 
 		if err != nil {
-			fmt.Printf("获取专辑歌曲列表失败: %v\n", err)
-			os.Exit(1)
+			fail("获取专辑歌曲列表失败: %v\n", err)
 		}
 		if len(albumSongs) == 0 {
-			fmt.Println("专辑没有歌曲")
-			os.Exit(1)
+			fail("专辑没有歌曲")
 		}
 		fmt.Printf("共 %d 首歌曲\n\n", len(albumSongs))
 
@@ -500,82 +471,19 @@ func main() {
 			as.Platform = platformName
 			songs = append(songs, as)
 		}
-		trackTotal := len(songs)
 		for i := range songs {
-			songs[i].TrackTotal = trackTotal
+			songs[i].TrackTotal = len(songs)
 		}
 
-		// 目录：默认 <保存目录>/<专辑名>/
-		targetDir := saveDir
-		if targetDir == "" {
-			targetDir = cfg.Default.SaveDir
+		// 目录名：<专辑名>（albumDir 为真时生效）
+		dirName := downloader.AlbumDirName(songs[0].Album, songs[0].Artist)
+		if dirName == "" {
+			dirName = albumID
 		}
-		if albumDir {
-			dirName := downloader.AlbumDirName(songs[0].Album, songs[0].Artist)
-			if dirName == "" {
-				dirName = albumID
-			}
-			targetDir = filepath.Join(targetDir, dirName)
-		}
-		if err := os.MkdirAll(targetDir, 0o755); err != nil {
-			fmt.Printf("创建目录失败: %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Printf("保存目录: %s\n", targetDir)
-
 		// 专辑内单曲的文件名模板（默认 "{artist} - {title}"）
 		albumTpl := cfg.Default.AlbumFileNamePattern()
-		if albumTpl == "" {
-			albumTpl = "{artist} - {title}"
-		}
 
-		// 逐首准备元数据（歌词、链接），再交给队列下载
-		dl := downloader.New(client.DefaultTimeout, 1, albumTpl)
-		dl.SetTrackPrefix(trackPrefix)
-		ad := downloader.NewAlbumDownloader(dl, time.Duration(albumInterval)*time.Second)
-
-		for i := range songs {
-			s := &songs[i]
-			// 歌词：先按 hash 精确匹配，再退回关键词搜索
-			if withLyric {
-				lr, lerr := fetchLyricFor(kg, ml, s)
-				if lerr == nil && lr != nil {
-					s.Lyrics = lr.Lyrics
-					s.Translation = lr.Translation
-					s.KRC = lr.KRC
-					s.SaveLRCFile = lrcFile
-					if lr.Translation != "" {
-						fmt.Printf("  歌词+翻译: %s\n", s.Title)
-					} else {
-						fmt.Printf("  歌词: %s\n", s.Title)
-					}
-				} else {
-					fmt.Printf("  ⚠️ 歌词获取失败 %s: %v\n", s.Title, lerr)
-				}
-			}
-			// 下载链接
-			u, err := svc.GetSongURL(s.ID)
-			if err != nil {
-				fmt.Printf("  ⚠️ 取链接失败 %s: %v\n", s.Title, err)
-				continue
-			}
-			s.URL = u
-			if info, err := svc.GetSongInfo(s.ID); err == nil && info.CoverURL != "" {
-				s.CoverURL = info.CoverURL
-			}
-		}
-
-		fmt.Println()
-		okCount, failList, dlErr := ad.DownloadAlbum(songs, targetDir)
-		if dlErr != nil {
-			fmt.Printf("专辑下载出错: %v\n", dlErr)
-			os.Exit(1)
-		}
-		fmt.Printf("\n完成: %d/%d 首成功", okCount, trackTotal)
-		if len(failList) > 0 {
-			fmt.Printf("，%d 首失败", len(failList))
-		}
-		fmt.Println()
+		runBatchDownload(cfg, svc, kg, ml, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, albumTpl)
 		return
 	}
 
@@ -594,17 +502,14 @@ func main() {
 			plSongs, err = m.PlaylistSongs(playlistID)
 			platformName = m.Name()
 		} else {
-			fmt.Println("该平台暂不支持歌单下载")
-			os.Exit(1)
+			fail("该平台暂不支持歌单下载")
 		}
 
 		if err != nil {
-			fmt.Printf("获取歌单歌曲列表失败: %v\n", err)
-			os.Exit(1)
+			fail("获取歌单歌曲列表失败: %v\n", err)
 		}
 		if len(plSongs) == 0 {
-			fmt.Println("歌单没有歌曲")
-			os.Exit(1)
+			fail("歌单没有歌曲")
 		}
 		fmt.Printf("共 %d 首歌曲\n\n", len(plSongs))
 
@@ -613,72 +518,24 @@ func main() {
 			as.Platform = platformName
 			songs = append(songs, as)
 		}
-		trackTotal := len(songs)
 		for i := range songs {
-			songs[i].TrackTotal = trackTotal
+			songs[i].TrackTotal = len(songs)
 		}
 
-		targetDir := saveDir
-		if targetDir == "" {
-			targetDir = cfg.Default.SaveDir
+		// 目录名：<歌单ID>（albumDir 为真时生效）
+		dirName := downloader.AlbumDirName(playlistID, "")
+		if dirName == "" {
+			dirName = playlistID
 		}
-		if albumDir {
-			dirName := downloader.AlbumDirName(playlistID, "")
-			if dirName == "" {
-				dirName = playlistID
-			}
-			targetDir = filepath.Join(targetDir, dirName)
-		}
-		if err := os.MkdirAll(targetDir, 0o755); err != nil {
-			fmt.Printf("创建目录失败: %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Printf("保存目录: %s\n", targetDir)
-
+		// 歌单内单曲的文件名模板（默认 "{artist} - {title}"）
 		albumTpl := cfg.Default.AlbumFileNamePattern()
-		if albumTpl == "" {
-			albumTpl = "{artist} - {title}"
-		}
 
-		dl := downloader.New(client.DefaultTimeout, 1, albumTpl)
-		dl.SetTrackPrefix(trackPrefix)
-		ad := downloader.NewAlbumDownloader(dl, time.Duration(albumInterval)*time.Second)
-
-		for i := range songs {
-			s := &songs[i]
-			if withLyric {
-				if ml, ok := svc.(*client.MusicLib); ok {
-					lr, lerr := fetchLyricFor(nil, ml, s)
-					if lerr == nil && lr != nil {
-						s.Lyrics = lr.Lyrics
-						s.Translation = lr.Translation
-						s.KRC = lr.KRC
-						s.SaveLRCFile = lrcFile
-					}
-				}
-			}
-			u, err := svc.GetSongURL(s.ID)
-			if err != nil {
-				fmt.Printf("  ⚠️ 取链接失败 %s: %v\n", s.Title, err)
-				continue
-			}
-			s.URL = u
-			if info, err := svc.GetSongInfo(s.ID); err == nil && info.CoverURL != "" {
-				s.CoverURL = info.CoverURL
-			}
+		// 歌单只支持 music-lib 平台，kg 传 nil
+		var ml *client.MusicLib
+		if m, ok := svc.(*client.MusicLib); ok {
+			ml = m
 		}
-
-		fmt.Println()
-		okCount, failList, dlErr := ad.DownloadAlbum(songs, targetDir)
-		if dlErr != nil {
-			fmt.Printf("歌单下载出错: %v\n", dlErr)
-			os.Exit(1)
-		}
-		fmt.Printf("\n完成: %d/%d 首成功", okCount, trackTotal)
-		if len(failList) > 0 {
-			fmt.Printf("，%d 首失败", len(failList))
-		}
-		fmt.Println()
+		runBatchDownload(cfg, svc, nil, ml, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, albumTpl)
 		return
 	}
 
@@ -692,8 +549,7 @@ func main() {
 			fmt.Printf("正在 %s 搜索 MV: %s ...\n", platform, mvKeyword)
 			mvs, err = mvClient.SearchMV(mvKeyword)
 			if err != nil {
-				fmt.Printf("MV 搜索失败: %v\n", err)
-				os.Exit(1)
+				fail("MV 搜索失败: %v\n", err)
 			}
 			if len(mvs) == 0 {
 				fmt.Println("未找到 MV")
@@ -712,8 +568,7 @@ func main() {
 				selIdx = cfg.Default.Index
 			}
 			if selIdx < 1 || selIdx > len(mvs) {
-				fmt.Printf("\n无效编号 %d，范围 1-%d\n", selIdx, len(mvs))
-				os.Exit(1)
+				fail("\n无效编号 %d，范围 1-%d\n", selIdx, len(mvs))
 			}
 			mvID = mvs[selIdx-1].ID
 		}
@@ -722,8 +577,7 @@ func main() {
 		fmt.Printf("正在获取 MV %s 的播放地址 ...\n", mvID)
 		mv, err := mvClient.GetMVURL(mvID)
 		if err != nil {
-			fmt.Printf("获取 MV 链接失败: %v\n", err)
-			os.Exit(1)
+			fail("获取 MV 链接失败: %v\n", err)
 		}
 		fmt.Printf("MV 链接: %s\n", mv.URL)
 
@@ -736,8 +590,7 @@ func main() {
 			outDir = cfg.Default.SaveDir
 		}
 		if err := os.MkdirAll(outDir, 0o755); err != nil {
-			fmt.Printf("创建目录失败: %v\n", err)
-			os.Exit(1)
+			fail("创建目录失败: %v\n", err)
 		}
 		// 文件名：歌手 - 标题.mp4
 		fileName := mv.Title
@@ -749,22 +602,11 @@ func main() {
 		fmt.Printf("保存目录: %s\n", outDir)
 		fmt.Printf("保存文件: %s\n", outPath)
 
-		resp, err := http.Get(mv.URL)
+		// MV 也走流式下载（临时文件 + 原子改名 + 重试 + Content-Length 校验）
+		dl := downloader.New(client.DefaultTimeout, 1, "")
+		written, err := dl.StreamDownloadToPath(mv.URL, outPath)
 		if err != nil {
-			fmt.Printf("下载 MV 失败: %v\n", err)
-			os.Exit(1)
-		}
-		defer resp.Body.Close()
-		out, err := os.Create(outPath)
-		if err != nil {
-			fmt.Printf("创建文件失败: %v\n", err)
-			os.Exit(1)
-		}
-		defer out.Close()
-		written, err := io.Copy(out, resp.Body)
-		if err != nil {
-			fmt.Printf("下载 MV 失败: %v\n", err)
-			os.Exit(1)
+			fail("下载 MV 失败: %v\n", err)
 		}
 		fmt.Printf("\n✅ MV 下载完成: %s（%.1fMB）\n", outPath, float64(written)/1024/1024)
 		return
@@ -793,8 +635,7 @@ func main() {
 		var m *client.MusicLib
 		var ok bool
 		if m, ok = svc.(*client.MusicLib); !ok {
-			fmt.Println("专辑/歌单搜索仅支持 music-lib 平台（kugou/kuwo/migu/soda/netease/qq）")
-			os.Exit(1)
+			fail("专辑/歌单搜索仅支持 music-lib 平台（kugou/kuwo/migu/soda/netease/qq）")
 		}
 		if quality != "" {
 			m.SetQuality(quality)
@@ -808,8 +649,7 @@ func main() {
 			fmt.Printf("正在 %s 搜索专辑: %s ...\n", platform, keyword)
 			als, err := m.SearchAlbum(keyword)
 			if err != nil {
-				fmt.Printf("专辑搜索失败: %v\n", err)
-				os.Exit(1)
+				fail("专辑搜索失败: %v\n", err)
 			}
 			for _, a := range als {
 				pls = append(pls, struct{ ID, Name string }{a.ID, a.Name})
@@ -818,8 +658,7 @@ func main() {
 			fmt.Printf("正在 %s 搜索歌单: %s ...\n", platform, keyword)
 			pls2, err := m.SearchPlaylist(keyword)
 			if err != nil {
-				fmt.Printf("歌单搜索失败: %v\n", err)
-				os.Exit(1)
+				fail("歌单搜索失败: %v\n", err)
 			}
 			for _, p := range pls2 {
 				pls = append(pls, struct{ ID, Name string }{p.ID, p.Name})
@@ -845,18 +684,11 @@ func main() {
 			selIdx = cfg.Default.Index
 		}
 		if selIdx < 1 || selIdx > len(pls) {
-			fmt.Printf("\n无效编号 %d，范围 1-%d\n", selIdx, len(pls))
-			os.Exit(1)
+			fail("\n无效编号 %d，范围 1-%d\n", selIdx, len(pls))
 		}
 		sel := pls[selIdx-1]
 
-		// 直接下载选中的专辑/歌单
-		if searchType == "album" {
-			albumID = sel.ID
-		} else {
-			playlistID = sel.ID
-		}
-		// 跳转到专辑/歌单下载流程（通过重新执行逻辑）
+		// 下载选中的专辑/歌单（与 -a / -l 共用 runBatchDownload）
 		fmt.Printf("\n正在获取 %s [%s] 的歌曲列表 ...\n", sel.Name, sel.ID)
 		var songs []client.Song
 		var err error
@@ -866,8 +698,7 @@ func main() {
 			songs, err = m.PlaylistSongs(sel.ID)
 		}
 		if err != nil {
-			fmt.Printf("获取歌曲列表失败: %v\n", err)
-			os.Exit(1)
+			fail("获取歌曲列表失败: %v\n", err)
 		}
 		if len(songs) == 0 {
 			fmt.Println("没有歌曲")
@@ -875,60 +706,25 @@ func main() {
 		}
 		fmt.Printf("共 %d 首歌曲\n\n", len(songs))
 
-		targetDir := saveDir
-		if targetDir == "" {
-			targetDir = cfg.Default.SaveDir
-		}
-		if albumDir {
-			dirName := downloader.AlbumDirName(sel.Name, "")
-			if dirName == "" {
-				dirName = sel.ID
-			}
-			targetDir = filepath.Join(targetDir, dirName)
-		}
-		if err := os.MkdirAll(targetDir, 0o755); err != nil {
-			fmt.Printf("创建目录失败: %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Printf("保存目录: %s\n", targetDir)
-
 		for i := range songs {
-			s := &songs[i]
-			s.Platform = m.Name()
-			s.TrackTotal = len(songs)
-			u, err := svc.GetSongURL(s.ID)
-			if err != nil {
-				fmt.Printf("  ⚠️ 取链接失败 %s: %v\n", s.Title, err)
-				continue
-			}
-			s.URL = u
-			if info, err := svc.GetSongInfo(s.ID); err == nil && info.CoverURL != "" {
-				s.CoverURL = info.CoverURL
-			}
+			songs[i].Platform = m.Name()
+			songs[i].TrackTotal = len(songs)
 		}
 
-		dl := downloader.New(client.DefaultTimeout, 1, fileName)
-		dl.SetTrackPrefix(trackPrefix)
-		ad := downloader.NewAlbumDownloader(dl, time.Duration(albumInterval)*time.Second)
-		fmt.Println()
-		okCount, failList, dlErr := ad.DownloadAlbum(songs, targetDir)
-		if dlErr != nil {
-			fmt.Printf("下载出错: %v\n", dlErr)
-			os.Exit(1)
+		// 目录名：<专辑/歌单名>（albumDir 为真时生效）
+		dirName := downloader.AlbumDirName(sel.Name, "")
+		if dirName == "" {
+			dirName = sel.ID
 		}
-		fmt.Printf("\n完成: %d/%d 首成功", okCount, len(songs))
-		if len(failList) > 0 {
-			fmt.Printf("，%d 首失败", len(failList))
-		}
-		fmt.Println()
+
+		runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName)
 		return
 	}
 
 	fmt.Printf("正在 %s 搜索: %s ...\n", platform, keyword)
 	songs, err := svc.Search(keyword)
 	if err != nil {
-		fmt.Printf("搜索失败: %v\n", err)
-		os.Exit(1)
+		fail("搜索失败: %v\n", err)
 	}
 	if len(songs) == 0 {
 		fmt.Println("未找到歌曲")
@@ -946,16 +742,14 @@ func main() {
 		selIdx = cfg.Default.Index
 	}
 	if selIdx < 1 || selIdx > len(songs) {
-		fmt.Printf("\n无效编号 %d，范围 1-%d\n", selIdx, len(songs))
-		os.Exit(1)
+		fail("\n无效编号 %d，范围 1-%d\n", selIdx, len(songs))
 	}
 	song := songs[selIdx-1]
 
 	fmt.Printf("正在获取下载链接: %s - %s ...\n", song.Artist, song.Title)
 	url, err := svc.GetSongURL(song.ID)
 	if err != nil {
-		fmt.Printf("获取下载链接失败: %v\n", err)
-		os.Exit(1)
+		fail("获取下载链接失败: %v\n", err)
 	}
 	song.URL = url
 	fmt.Printf("下载链接: %s\n", url)
@@ -1003,15 +797,13 @@ func main() {
 	}
 
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
-		fmt.Printf("创建目录失败: %v\n", err)
-		os.Exit(1)
+		fail("创建目录失败: %v\n", err)
 	}
 
 	dl := downloader.New(client.DefaultTimeout, 3, fileName)
 	path, err := dl.Download(song, targetDir)
 	if err != nil {
-		fmt.Printf("下载失败: %v\n", err)
-		os.Exit(1)
+		fail("下载失败: %v\n", err)
 	}
 	fmt.Printf("✅ 下载完成: %s\n", path)
 }
@@ -1092,6 +884,79 @@ func newService(platform, baseURL string, isLite bool, cookie string, quality st
 	default:
 		return nil
 	}
+}
+
+// runBatchDownload 是专辑 / 歌单 / 按类型搜索下载共用的批量下载核心。
+// 三个入口（-a、-l、-t album|playlist）解析出自己的歌曲列表与目录名后，
+// 都调这里完成：补元数据（歌词/链接/封面）→ 队列节流下载 → 打印结果。
+//
+// dirName 非空且 albumDir 为真时，会把 <saveDir>/<dirName>/ 作为目标目录；
+// 否则直接用 saveDir。tpl 是文件名模板。
+func runBatchDownload(cfg *client.Config, svc client.Service, kg *client.Kugou, ml *client.MusicLib,
+	songs []client.Song, dirName string, saveDir string, albumDir bool, withLyric bool,
+	lrcFile bool, trackPrefix bool, albumInterval int, tpl string) {
+	// 目录：默认 <保存目录>/<dirName>/
+	targetDir := saveDir
+	if targetDir == "" {
+		targetDir = cfg.Default.SaveDir
+	}
+	if albumDir && dirName != "" {
+		targetDir = filepath.Join(targetDir, dirName)
+	}
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		fail("创建目录失败: %v\n", err)
+	}
+	fmt.Printf("保存目录: %s\n", targetDir)
+
+	if tpl == "" {
+		tpl = "{artist} - {title}"
+	}
+
+	// 逐首准备元数据（歌词、链接），再交给队列下载
+	dl := downloader.New(client.DefaultTimeout, 1, tpl)
+	dl.SetTrackPrefix(trackPrefix)
+	ad := downloader.NewAlbumDownloader(dl, time.Duration(albumInterval)*time.Second)
+
+	for i := range songs {
+		s := &songs[i]
+		if withLyric {
+			lr, lerr := fetchLyricFor(kg, ml, s)
+			if lerr == nil && lr != nil {
+				s.Lyrics = lr.Lyrics
+				s.Translation = lr.Translation
+				s.KRC = lr.KRC
+				s.SaveLRCFile = lrcFile
+				if lr.Translation != "" {
+					fmt.Printf("  歌词+翻译: %s\n", s.Title)
+				} else {
+					fmt.Printf("  歌词: %s\n", s.Title)
+				}
+			} else {
+				fmt.Printf("  ⚠️ 歌词获取失败 %s: %v\n", s.Title, lerr)
+			}
+		}
+		// 下载链接
+		u, err := svc.GetSongURL(s.ID)
+		if err != nil {
+			fmt.Printf("  ⚠️ 取链接失败 %s: %v\n", s.Title, err)
+			continue
+		}
+		s.URL = u
+		if info, err := svc.GetSongInfo(s.ID); err == nil && info.CoverURL != "" {
+			s.CoverURL = info.CoverURL
+		}
+	}
+
+	fmt.Println()
+	okCount, failList, dlErr := ad.DownloadAlbum(songs, targetDir)
+	if dlErr != nil {
+		fail("下载出错: %v\n", dlErr)
+	}
+	fmt.Printf("\n完成: %d/%d 首成功", okCount, len(songs))
+	if len(failList) > 0 {
+		fmt.Printf("，%d 首失败", len(failList))
+	}
+	fmt.Println()
 }
 
 // fetchLyricFor 按平台取歌词。

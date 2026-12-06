@@ -54,27 +54,33 @@ go build -o mgd ./cmd/mgd/
 | 长名 | 简写 | 说明 |
 |---|---|---|
 | `-config` | `-c` | 配置文件路径（默认 `config.json`） |
-| `-platform` | `-p` | 平台：`qq` \| `netease` \| `kugou` |
+| `-platform` | `-p` | 平台：`qq` \| `netease` \| `kugou` \| `kuwo` \| `migu` \| `soda` |
 | `-keyword` | `-k` `-kw` | 搜索关键词 |
-| `-index` | `-i` `-n` | 歌曲序号（从 1 开始） |
+| `-index` | `-i` `-n` | 要下载的歌曲编号（从 1 开始，0 表示用配置默认值） |
 | `-save-dir` | `-d` `-out` `-o` | 保存目录 |
 | `-is-lite` | `-lite` `-L` | 酷狗概念版（登录后自动沿用） |
-| `-quality` | `-q` `-bit` | 音质 |
-| `-album` | `-a` `-al` | 下载整张专辑（酷狗专辑 id） |
-| `-album-dir` | `-adir` | 专辑放进独立子目录 |
+| `-quality` | `-q` `-bit` | 音质：`128`\|`320`\|`flac`\|`high`\|`multitrack`\|`magic_*` |
+| `-album` | `-a` `-al` | 下载整张专辑（专辑 id） |
+| `-album-dir` | `-adir` | 专辑下载到独立子目录（`-flat` 可关闭） |
 | `-flat` | `-noflat` | 专辑歌曲直接放保存目录（不建子目录） |
 | `-album-interval` | `-ai` `-gap` | 专辑下载间隔秒数（防限流） |
-| `-lyric` | `-ly` `-word` | 获取歌词并写入标签 |
+| `-playlist` | `-l` `-pl` | 下载整个歌单（歌单 id） |
+| `-type` | `-t` `-search` | 搜索目标：`song`（默认）\|`album`\|`playlist`（配合 `-keyword` 批量下载） |
+| `-lyric` | `-ly` `-word` | 下载歌词并写入标签（含翻译） |
 | `-lrc-file` | `-lrc` `-lf` | 额外写 `.lrc` 边车文件 |
 | `-track-prefix` | `-tp` `-no` `-trk` | 文件名加音轨号前缀 |
 | `-meta` | `-all-meta` `-M` | 一键开启上面三项 |
-| `-login` | `-lg` | 手机验证码登录（kugou/netease/qq，默认 kugou） |
-| `-mobile` | `-m` `-phone` | 手机号（配合 -login） |
+| `-login` | `-lg` | 执行酷狗验证码登录并保存 Cookie 到配置文件 |
+| `-mobile` | `-m` `-phone` | 手机号（配合 -login，避免交互输入） |
 | `-code` | `-v` `-sms` | 短信验证码（配合 -login -mobile） |
-| `-qr-login` | `-qr` | 二维码扫码登录（kugou/qq/netease，默认 kugou） |
+| `-qr-login` | `-qr` | 二维码登录（kugou/qq/netease，默认 kugou） |
 | `-qr-file` | `-qrf` | 二维码保存路径（留空则终端渲染） |
-| `-qr-wait` | `-qrw` | 扫码轮询超时秒数 |
+| `-qr-wait` | `-qrw` | 二维码登录轮询超时秒数 |
 | `-cookie` | `-ck` | 登录 Cookie（一般不用手填） |
+| `-mv` | `-mv-id` `-mvdl` | 下载 MV（MV id） |
+| `-mv-search` | `-mvk` `-mvkw` | 搜索 MV（关键词） |
+| `-mv-dir` | `-mvout` `-mvo` | MV 保存目录（空表示用配置默认值） |
+| `-version` | `-ver` `-V` | 显示版本信息 |
 
 ### 一站式开关
 

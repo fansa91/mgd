@@ -9,6 +9,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -16,7 +17,6 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	mrand "math/rand"
 	"net/http"
 	"net/url"
 	"os"
@@ -243,7 +243,12 @@ func NewKugou(opt Option) *Kugou {
 	if opt.IsLite {
 		pubKey = registerPublicKeyLite
 	}
-	rsaKey, _ := loadRSAPublicKey(pubKey)
+	rsaKey, err := loadRSAPublicKey(pubKey)
+	if err != nil {
+		// RSA 公钥是编译期常量，解析失败意味着代码或常量被改坏了，
+		// 此时后续 rsaSeal 会 NPE，提前 panic 更容易定位。
+		panic(fmt.Sprintf("kugou: 加载 RSA 公钥失败: %v", err))
+	}
 	return &Kugou{
 		baseURL: strings.TrimRight(opt.BaseURL, "/"),
 		http:    &http.Client{Timeout: timeout},
@@ -281,12 +286,21 @@ func generateGUID() string {
 
 // randomString 生成随机字符串（对应 KuGouMusicApi util/randomString）。
 // 字符池: 1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ
+// 使用 crypto/rand 保证不可预测（设备标识是安全敏感值）。
 func randomString(length int) string {
 	keyString := "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	keyStringArr := []byte(keyString)
 	result := make([]byte, length)
 	for i := 0; i < length; i++ {
-		result[i] = keyStringArr[mrand.Intn(len(keyStringArr))]
+		n := len(keyStringArr)
+		b := make([]byte, 8)
+		if _, err := rand.Read(b); err != nil {
+			// crypto/rand 读取失败极罕见，退化为固定值 0
+			result[i] = keyStringArr[0]
+		} else {
+			val := binary.BigEndian.Uint64(b)
+			result[i] = keyStringArr[val%uint64(n)]
+		}
 	}
 	return string(result)
 }
@@ -637,6 +651,10 @@ func (k *Kugou) ensureDFID() error {
 	var parsed registerResponse
 	if err := json.Unmarshal(decrypted, &parsed); err != nil {
 		// 明文 JSON 也不是预期格式：注册失败，用随机 dfid 兜底
+		fmt.Printf("⚠️  设备注册失败（响应解析错误: %v），降级为随机 dfid，后续请求可能间歇性失败\n", err)
+		if os.Getenv("KUGOU_DEBUG") != "" {
+			fmt.Fprintf(os.Stderr, "[ensureDFID] 原始响应: %s\n", string(decrypted))
+		}
 		k.dfid = randomString(24)
 		return nil
 	}
@@ -653,7 +671,10 @@ func (k *Kugou) ensureDFID() error {
 	if msg == "" {
 		msg = "未知错误"
 	}
-	fmt.Printf("⚠️  设备注册未成功 (status=%d, %s)，使用随机 dfid\n", parsed.Status, msg)
+	fmt.Printf("⚠️  设备注册未成功 (status=%d, %s)，降级为随机 dfid，后续请求可能间歇性失败\n", parsed.Status, msg)
+	if os.Getenv("KUGOU_DEBUG") != "" {
+		fmt.Fprintf(os.Stderr, "[ensureDFID] parsed=%+v\n", parsed)
+	}
 	k.dfid = randomString(24)
 	return nil
 }
@@ -840,10 +861,10 @@ func (k *Kugou) GetSongURL(songID string) (string, error) {
 		"area_code":      "1",
 		"ssa_flag":       "is_fromtrack",
 		"version":        "11430",
-		"page_id":        kugouPageIDLite,
+		"page_id":        kugouPageIDLite, // 始终用 Lite 参数（见常量定义处说明），不分标准/概念版
 		"album_audio_id": "0",
 		"behavior":       "play",
-		"pid":            kugouPIDLite,
+		"pid":            kugouPIDLite, // 同上
 		"cmd":            "26",
 		"pidversion":     "3001",
 		"IsFreePart":     "0",
@@ -1134,7 +1155,7 @@ func (k *Kugou) trackerV5URL(songID, albumAudioID, auth string, openTime int64, 
 		"open_time":      fmt.Sprintf("%d", openTime),
 		"ptype":          "0",
 		"need_ogg":       "1",
-		"page_id":        kugouPageIDLite,
+		"page_id":        kugouPageIDLite, // 始终用 Lite 参数（见常量定义处说明）
 		"auth":           auth,
 		"mtype":          "0",
 		"quality":        quality,
@@ -2382,14 +2403,16 @@ const (
 	kugouLiteTokenIV  = "adc01946dba4fdf7"
 )
 
-// /v5/url 的固定参数（见 MakcRe module/song_url.js，概念版）
+// /v5/url 的固定参数（见 MakcRe module/song_url.js）。
+//
+// 注意：/v5/url 与 /tracker/v5/url 两个端点**始终使用 Lite 那组参数**
+// （kugouPageIDLite / kugouPPageIDLite / kugouPIDLite），无论是标准版还是
+// 概念版客户端——这与 KuGouMusicApi 源码一致，是有意为之，不要误改成按
+// isLite 切换。
 const (
 	kugouPageIDLite  = "967177915"
 	kugouPPageIDLite = "356753938,823673182,967485191"
 	kugouPIDLite     = "411"
-	kugouPageIDStd   = "151369488"
-	kugouPPageIDStd  = "463467626,350369493,788954147"
-	kugouPIDStd      = "2"
 )
 const kugouWebSalt = "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"
 const kugouSrcAppID = "2919"
