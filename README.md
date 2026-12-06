@@ -15,7 +15,10 @@
 - **歌词**：按歌曲 ID 精确匹配，含逐字（KRC）与普通（LRC）两种格式
 - **专辑批量下载**：串行队列 + 间隔节流，防止触发服务端限流
 - **流式下载**：音频边下边写，不把整个文件读进内存；临时文件 + 原子改名
-- **二维码扫码登录**：酷狗 / QQ 音乐 / 网易云三平台均支持，终端直接渲染块字符二维码，手机 App 即扫
+- **二维码扫码登录**：酷狗 / QQ 音乐 / 网易云三平台均支持，终端直接渲染块字符二维码，手机 App 即扫；QQ 音乐另支持微信扫码（`-login-type wx`）
+- **链接直下**：粘贴平台歌曲 / 专辑 / 歌单链接即可下载（`-link`）
+- **排行榜与热门**：一键列出当前平台榜单目录并按 ID 批量下载（`-top` / `-top-id` / `-hot`）
+- **歌单分类与我的歌单**：按分类浏览歌单，或列出登录账号的歌单（`-cat` / `-cat-id` / `-my-playlists`）
 - **参数简写**：每个长名都有短别名
 - **配置优先**：命令行 > 配置文件 > 内置默认值
 - **基于 [`music-lib`](https://github.com/guohuiyuan/music-lib)**：多平台接口封装（搜索/取直链/登录/歌词）构建在该库之上，详见「免责声明」
@@ -81,6 +84,17 @@ go build -o mgd ./cmd/mgd/
 | `-mv` | `-mv-id` `-mvdl` | 下载 MV（MV id） |
 | `-mv-search` | `-mvk` `-mvkw` | 搜索 MV（关键词） |
 | `-mv-dir` | `-mvout` `-mvo` | MV 保存目录（空表示用配置默认值） |
+| `-link` | `-url` `-u` | 直接下载平台歌曲/专辑/歌单链接 |
+| `-top` | — | 列出当前平台排行榜目录 |
+| `-top-id` | `-topid` `-tl` | 下载指定排行榜（配合 `-top` 查看 ID） |
+| `-hot` | — | 下载当前平台热门歌曲 |
+| `-hot-limit` | `-hl` | 热门歌曲数量（配合 `-hot`，默认 30） |
+| `-cat` | — | 列出当前平台歌单分类目录 |
+| `-cat-id` | `-cati` | 下载指定分类的歌单（配合 `-cat` 查看 ID） |
+| `-cat-page` | `-catp` | 歌单分页页码（配合 `-cat-id`/`-my-playlists`，从 1 起） |
+| `-cat-limit` | `-catl` | 歌单分页大小（配合 `-cat-id`/`-my-playlists`，默认 30） |
+| `-my-playlists` | `-mypl` | 列出当前登录账号的用户歌单（需 `-cookie`） |
+| `-login-type` | `-ltype` | 二维码登录方式：`ptlogin2`（默认）\|`wx`（仅 QQ 音乐，配合 `-qr-login`） |
 | `-version` | `-ver` `-V` | 显示版本信息 |
 
 ### 一站式开关
@@ -90,6 +104,59 @@ go build -o mgd ./cmd/mgd/
 ```
 
 一次性打开：**歌词 + `.lrc` 边车文件 + 音轨号前缀**。
+
+---
+
+## 链接 / 排行榜 / 歌单
+
+这些功能走 `music-lib` 适配层（`internal/client/musiclib_extra.go`），支持酷我 / 网易云 / QQ 音乐 / 咪咕 / Soda；酷狗走内置客户端，**不支持**这些入口。
+
+```bash
+# 直接下载一条歌曲链接（自动识别单曲 / 专辑 / 歌单）
+./mgd -p qq -link "https://y.qq.com/portal/player.html?songmid=<songmid>"
+./mgd -p netease -link "https://music.163.com/song?id=330926"
+./mgd -p netease -link "https://music.163.com/#/playlist?id=7507256008"
+# 排行榜：先看目录，再按 ID 下载
+./mgd -p netease -top
+./mgd -p netease -top-id 3778678 -i 1
+
+# 热门歌曲
+./mgd -p netease -hot -hot-limit 10 -i 1
+
+# 歌单分类：先看分类，再按分类 ID 下载
+./mgd -p netease -cat
+./mgd -p netease -cat-id "华语" -cat-page 1 -cat-limit 30 -i 1
+
+# 我的歌单（需登录态 cookie）
+./mgd -p netease -my-playlists -ck "$(cat cookie.txt)"
+```
+
+**注意事项：**
+
+- **动态音质**：使用上述入口时，程序会先打印当前平台**实际可用**的音质档位（VIP 档位带 `(VIP)` 标记），再按 `-quality` 取链。
+- **链接格式**：各平台的链接解析器要求特定形式，解析失败时程序会提示可直接复制的示例。实测可用形式：
+
+  | 平台 | 单曲 | 专辑 | 歌单 |
+  |---|---|---|---|
+  | 网易云 | `https://music.163.com/song?id=xxx` | `https://music.163.com/album?id=xxx` | `https://music.163.com/#/playlist?id=xxx` |
+  | QQ 音乐 | `https://y.qq.com/portal/player.html?songmid=xxx` | — | — |
+
+  > 网易云的 `/song/xxx` 路径形式（无 `?id=`）**不被支持**，需改成 `?id=` 形式。
+- **VIP 提示**：酷狗 / Soda 取链失败时会检查当前 cookie 是否为 VIP 账号，非 VIP 会明确提示「高音质直链需要登录态」，可用 `-qr-login` 扫码登录。
+- **分类 ID**：`-cat` 输出的方括号里是分类 ID，直接传给 `-cat-id`；`-cat-page` / `-cat-limit` 控制分页（默认第 1 页、30 条）。
+
+---
+
+## 微信扫码登录（QQ 音乐）
+
+QQ 音乐的默认二维码走 `ptlogin2`，在云服务器 / 频繁登录环境下容易被风控拦截。可切换为**微信扫码**（`music-lib` 的 `CreateWXQRLogin` / `CheckWXQRLogin`）：
+
+```bash
+# 微信扫码登录 QQ 音乐
+./mgd -qr -p qq -login-type wx
+```
+
+> 仅 QQ 音乐支持 `-login-type wx`；其他平台传该参数会报错。扫码成功后的 Cookie 同样自动写入配置文件。
 
 ---
 
@@ -215,6 +282,7 @@ go build -o mgd ./cmd/mgd/
 - 带 `-qr-file <路径>`：写可扫的 PNG（酷狗/QQ/网易云），终端不渲染。
 - 终端渲染同时在标准输出打印**浏览器登录页链接**（网易云 `music.163.com/login?codekey=`、QQ `ssl.ptlogin2.qq.com/ptqrshow`），无桌面环境可复制到浏览器打开扫码。
 - `-qr-wait`（默认 120s）控制轮询超时；登录成功 Cookie 自动写入配置。
+- QQ 音乐可加 `-login-type wx` 改用**微信扫码**（详见「微信扫码登录（QQ 音乐）」）。
 
 ### 手机验证码登录（绕开扫码风控，云 IP 推荐）
 
@@ -251,6 +319,7 @@ internal/client/
   base.go        Service 接口与 Song 数据结构
   config.go      配置加载/保存
   musiclib.go    music-lib 适配层（酷我/网易云/QQ 搜索、取链接、登录、歌词）
+  musiclib_extra.go  music-lib 扩展适配层（链接解析、排行榜/热门、动态音质、歌单分类/用户歌单、VIP 检测、微信扫码）
   kugou.go       酷狗客户端（搜索、登录、取链接、风控）
   lyric.go       歌词获取（按 hash 精确匹配 + KRC 解密）
   album.go       专辑歌曲列表与专辑详情

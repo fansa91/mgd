@@ -1047,13 +1047,16 @@ func mlKuwoQuality(q string) string {
 }
 
 // mlNeteaseQuality 网易云音质映射。
+// 注意：网易云没有独立的 64k「low」档，最低档是「标准音质 128k」(standard)；
+// music-lib 的 neteaseCandidateForQuality 不接受 low，传 low 会报
+// "unsupported netease audio quality: low"。所以 128 必须映射到 standard。
 func mlNeteaseQuality(q string) string {
 	switch q {
-	case "128", "128k", "low":
-		return string(model.AudioQualityLow)
-	case "320", "320k", "standard":
+	case "128", "128k", "low", "standard":
 		return string(model.AudioQualityStandard)
-	case "320high", "higher":
+	case "320", "320k":
+		return string(model.AudioQualityHigh)
+	case "320high", "higher", "192", "192k":
 		return string(model.AudioQualityHigher)
 	case "flac", "lossless":
 		return string(model.AudioQualityLossless)

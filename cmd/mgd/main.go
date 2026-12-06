@@ -27,6 +27,37 @@ func fail(format string, args ...any) {
 	os.Exit(1)
 }
 
+// linkFormatHint 根据平台给出可用链接格式提示。
+// music-lib 各平台的链接解析器要求特定形式（如网易云单曲必须是 ?id= 形式，
+// /song/xxx 路径形式反而解析失败），所以失败时给出可直接复制的示例。
+func linkFormatHint(platform string) string {
+	switch platform {
+	case "netease":
+		return "  提示: 请使用带 ?id= 参数的规范链接，例如\n" +
+			"    单曲 https://music.163.com/song?id=xxx\n" +
+			"    专辑 https://music.163.com/album?id=xxx\n" +
+			"    歌单 https://music.163.com/#/playlist?id=xxx\n" +
+			"  注意: /song/xxx 路径形式不被支持\n"
+	case "qq":
+		return "  提示: 请使用带 songmid 的规范链接，例如\n" +
+			"    https://y.qq.com/portal/player.html?songmid=xxx\n"
+	case "kugou":
+		return "  提示: 请使用规范链接，例如\n" +
+			"    https://www.kugou.com/song/xxx.html\n"
+	case "kuwo":
+		return "  提示: 请使用带 fid 的规范链接，例如\n" +
+			"    https://www.kuwo.cn/yinyue/xxx.html\n"
+	case "migu":
+		return "  提示: 请使用带 copyrightId 的规范链接，例如\n" +
+			"    https://music.migu.cn/v3/music/song/xxx.html\n"
+	case "soda":
+		return "  提示: 请使用带 songid 的规范链接，例如\n" +
+			"    https://www.douyin.com/song/xxx\n"
+	default:
+		return "  提示: 请使用平台官网的歌曲/专辑/歌单链接\n"
+	}
+}
+
 func main() {
 	// 长名 / 简写。别名用同一个 flag.Value 注册，写哪个都改同一个变量。
 	fs := &flagSet{fs: flag.CommandLine, set: make(map[string]bool)}
@@ -36,8 +67,12 @@ func main() {
 
 	var configPath, platform, keyword, saveDir, cookie, mobile, code string
 	var qrFile, quality, albumID, playlistID, searchType, mvID, mvKeyword, mvSaveDir string
+	var link, topID, catID string
+	var hotLimit, catPage, catLimit int
 	var index, qrWait, albumInterval int
 	var isLite, login, qrLogin, withLyric, lrcFile, albumDir, trackPrefix, allMeta, flatAlbum bool
+	var showTop, showHot, showCat, showMyPL bool
+	var loginType string
 
 	fs.StringVar(&configPath, "config.json", "配置文件路径", "config", "c")
 	fs.StringVar(&platform, "", "平台：qq|netease|kugou|kuwo|migu|soda", "platform", "p")
@@ -61,6 +96,18 @@ func main() {
 	fs.StringVar(&mvID, "", "下载 MV（MV id）", "mv", "mv-id", "mvdl")
 	fs.StringVar(&mvKeyword, "", "搜索 MV（关键词）", "mv-search", "mvk", "mvkw")
 	fs.StringVar(&mvSaveDir, "", "MV 保存目录（空表示使用配置文件默认值）", "mv-dir", "mvout", "mvo")
+	// ---- music-lib 扩展：链接 / 排行榜 / 热门 / 歌单分类 / 用户歌单 / 微信登录 ----
+	fs.StringVar(&link, "", "直接下载平台歌曲/专辑/歌单链接（如 https://y.qq.com/portal/player.html?songmid=<songmid>）", "link", "url", "u")
+	fs.BoolVar(&showTop, false, "列出当前平台排行榜目录", "top")
+	fs.StringVar(&topID, "", "下载指定排行榜（配合 -top 查看 ID）", "top-id", "topid", "tl")
+	fs.BoolVar(&showHot, false, "下载当前平台热门歌曲（-hot-limit 控制数量，默认 30）", "hot")
+	fs.IntVar(&hotLimit, 30, "热门歌曲数量（配合 -hot）", "hot-limit", "hl")
+	fs.BoolVar(&showCat, false, "列出当前平台歌单分类目录", "cat")
+	fs.StringVar(&catID, "", "下载指定分类的歌单（配合 -cat 查看 ID）", "cat-id", "cati")
+	fs.IntVar(&catPage, 1, "歌单分页页码（配合 -cat-id，从 1 起）", "cat-page", "catp")
+	fs.IntVar(&catLimit, 30, "歌单分页大小（配合 -cat-id）", "cat-limit", "catl")
+	fs.BoolVar(&showMyPL, false, "列出当前登录账号的用户歌单（需 -cookie）", "my-playlists", "mypl")
+	fs.StringVar(&loginType, "", "二维码登录方式：ptlogin2(默认)|wx（仅 qq，-qr-login）", "login-type", "ltype")
 	fs.BoolVar(&withLyric, false, "下载歌词并写入标签（含翻译）", "lyric", "ly", "word")
 	fs.BoolVar(&lrcFile, true, "同时保存 .lrc 边车歌词文件（逐字格式，关闭则只写进标签）", "lrc-file", "lrc", "lf")
 	fs.IntVar(&albumInterval, 2, "专辑下载间隔秒数（队列节流，防限流）", "album-interval", "ai", "gap")
@@ -170,6 +217,9 @@ func main() {
 			// 酷狗二维码登录必须用概念版（appid 3116）：二维码的 appid 要与
 			// token 所属平台一致，用标准版会报 20018。登录成功后把 isLite=true
 			// 写进配置文件，之后下载就自动沿用，不用每次加 -lite。
+			if loginType != "" {
+				fail("-login-type 仅支持 qq 平台（微信扫码），当前 %s 不支持\n", platform)
+			}
 			isLite = true
 			kg := client.NewKugou(client.Option{
 				BaseURL: baseURL,
@@ -214,7 +264,7 @@ func main() {
 				defer f.Close()
 				qrOut = f
 			}
-			newCookie, err := ml.LoginWithQRCode(qrOut, time.Duration(qrWait)*time.Second, qrOut == nil)
+			newCookie, err := ml.LoginWithQRType(loginType, qrOut, time.Duration(qrWait)*time.Second)
 			if err != nil {
 				fail("二维码登录失败: %v\n", err)
 			}
@@ -228,6 +278,9 @@ func main() {
 		case "netease":
 			// 网易云走 music-lib：接口域名是 interface.music.163.com（不是 music.163.com），
 			// 并且会伪装国内 IP，绕开云服务器 IP 的 8821 风控。
+			if loginType != "" {
+				fail("-login-type 仅支持 qq 平台（微信扫码），当前 %s 不支持\n", platform)
+			}
 			ne := client.NewMusicLib("netease", cookie, "")
 			var qrOut io.Writer
 			if qrFile != "" {
@@ -404,6 +457,260 @@ func main() {
 	svc := newService(platform, baseURL, isLite, cookie, quality)
 	if svc == nil {
 		fail("不支持的平台")
+	}
+
+	// music-lib 扩展功能：链接 / 排行榜 / 热门 / 歌单分类 / 用户歌单 / VIP / 动态音质
+	// 这些功能都走 MusicLib（6 平台），非 music-lib 平台（kugou 走内置客户端）不可用。
+	fileName := cfg.Default.FileNamePattern()
+	if fileName == "" {
+		fileName = "{artist} - {title}"
+	}
+	if link != "" || showTop || showHot || showCat || topID != "" || catID != "" || showMyPL {
+		var m *client.MusicLib
+		var ok bool
+		if m, ok = svc.(*client.MusicLib); !ok {
+			fail("-link/-top/-hot/-cat/-my-playlists 仅支持 music-lib 平台（kuwo|migu|soda|netease|qq；kugou 走内置客户端）")
+		}
+		if quality != "" {
+			m.SetQuality(quality)
+		}
+
+		// 动态音质提示：当前平台实际可用档位
+		if opts := m.ListQualityOptions(); len(opts) > 0 {
+			labels := make([]string, 0, len(opts))
+			for _, o := range opts {
+				l := o.Label
+				if l == "" {
+					l = string(o.Value)
+				}
+				if o.VIP {
+					l += "(VIP)"
+				}
+				labels = append(labels, l)
+			}
+			fmt.Printf("可选音质: %s\n", strings.Join(labels, " / "))
+		}
+
+		// -cat 列出分类目录（-cat-id 需配合使用）
+		if showCat {
+			cats, cerr := m.GetPlaylistCategories()
+			if cerr != nil {
+				fail("获取歌单分类失败: %v\n", cerr)
+			}
+			fmt.Printf("\n找到 %d 个歌单分类:\n", len(cats))
+			for i, c := range cats {
+				fmt.Printf("  %d) %s [%s]\n", i+1, c.Name, c.ID)
+			}
+			os.Exit(0)
+		}
+
+		// -my-playlists 列出登录账号的用户歌单
+		if showMyPL {
+			p, lim := 1, 30
+			if setFlags["cat-page"] {
+				p = catPage
+			}
+			if setFlags["cat-limit"] {
+				lim = catLimit
+			}
+			pls, perr := m.GetUserPlaylists(p, lim)
+			if perr != nil {
+				fail("获取用户歌单失败: %v\n", perr)
+			}
+			if len(pls) == 0 {
+				fmt.Println("未找到用户歌单（需登录态 cookie）")
+				os.Exit(0)
+			}
+			fmt.Printf("\n找到 %d 个用户歌单:\n", len(pls))
+			for i, pl := range pls {
+				fmt.Printf("  %d) %s [%s]\n", i+1, pl.Name, pl.ID)
+			}
+			selIdx := index
+			if selIdx == 0 {
+				selIdx = cfg.Default.Index
+			}
+			if selIdx < 1 || selIdx > len(pls) {
+				fail("\n无效编号 %d，范围 1-%d\n", selIdx, len(pls))
+			}
+			sel := pls[selIdx-1]
+			songs, err := m.PlaylistSongs(sel.ID)
+			if err != nil {
+				fail("获取歌单歌曲失败: %v\n", err)
+			}
+			if len(songs) == 0 {
+				fail("歌单没有歌曲")
+			}
+			for i := range songs {
+				songs[i].Platform = m.Name()
+				songs[i].TrackTotal = len(songs)
+			}
+			dirName := downloader.AlbumDirName(sel.Name, "")
+			if dirName == "" {
+				dirName = sel.ID
+			}
+			runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName)
+			return
+		}
+
+		// -cat-id 下载指定分类的歌单
+		if catID != "" {
+			p, lim := catPage, catLimit
+			if p <= 0 {
+				p = 1
+			}
+			if lim <= 0 {
+				lim = 30
+			}
+			pls, cerr := m.GetCategoryPlaylists(catID, p, lim)
+			if cerr != nil {
+				fail("获取分类歌单失败: %v\n", cerr)
+			}
+			if len(pls) == 0 {
+				fmt.Println("分类下没有歌单")
+				os.Exit(0)
+			}
+			fmt.Printf("\n找到 %d 个歌单:\n", len(pls))
+			for i, pl := range pls {
+				fmt.Printf("  %d) %s [%s]\n", i+1, pl.Name, pl.ID)
+			}
+			selIdx := index
+			if selIdx == 0 {
+				selIdx = cfg.Default.Index
+			}
+			if selIdx < 1 || selIdx > len(pls) {
+				fail("\n无效编号 %d，范围 1-%d\n", selIdx, len(pls))
+			}
+			sel := pls[selIdx-1]
+			songs, err := m.PlaylistSongs(sel.ID)
+			if err != nil {
+				fail("获取歌单歌曲失败: %v\n", err)
+			}
+			if len(songs) == 0 {
+				fail("歌单没有歌曲")
+			}
+			for i := range songs {
+				songs[i].Platform = m.Name()
+				songs[i].TrackTotal = len(songs)
+			}
+			dirName := downloader.AlbumDirName(sel.Name, "")
+			if dirName == "" {
+				dirName = sel.ID
+			}
+			runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName)
+			return
+		}
+
+		// -top 列出榜单目录；-top-id 直接下载榜单
+		if showTop || topID != "" {
+			if showTop {
+				tops, terr := m.GetTopLists()
+				if terr != nil {
+					fail("获取排行榜目录失败: %v\n", terr)
+				}
+				fmt.Printf("\n找到 %d 个排行榜:\n", len(tops))
+				for i, t := range tops {
+					extra := ""
+					if t.UpdateFrequency != "" {
+						extra = fmt.Sprintf(" (%s)", t.UpdateFrequency)
+					}
+					fmt.Printf("  %d) %s [%s]%s\n", i+1, t.Name, t.ID, extra)
+				}
+				// 没指定 top-id 时到此结束；指定了则继续走 top-id 分支
+				if topID == "" {
+					os.Exit(0)
+				}
+			}
+			songs, err := m.GetTopListSongs(topID)
+			if err != nil {
+				fail("获取榜单歌曲失败: %v\n", err)
+			}
+			if len(songs) == 0 {
+				fail("榜单没有歌曲")
+			}
+			fmt.Printf("共 %d 首歌曲\n\n", len(songs))
+			for i := range songs {
+				songs[i].Platform = m.Name()
+				songs[i].TrackTotal = len(songs)
+			}
+			dirName := downloader.AlbumDirName("toplist-"+topID, "")
+			if dirName == "" {
+				dirName = topID
+			}
+			runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName)
+			return
+		}
+
+		// -hot 下载热门歌曲
+		if showHot {
+			lim := hotLimit
+			if lim <= 0 {
+				lim = 30
+			}
+			songs, err := m.GetHotSongs(lim)
+			if err != nil {
+				fail("获取热门歌曲失败: %v\n", err)
+			}
+			if len(songs) == 0 {
+				fail("热门歌曲为空")
+			}
+			fmt.Printf("共 %d 首热门歌曲\n\n", len(songs))
+			for i := range songs {
+				songs[i].Platform = m.Name()
+				songs[i].TrackTotal = len(songs)
+			}
+			dirName := downloader.AlbumDirName("hot", "")
+			if dirName == "" {
+				dirName = "hot"
+			}
+			runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName)
+			return
+		}
+
+		// -link 解析平台歌曲/专辑/歌单链接并下载
+		if link != "" {
+			// 先按 song 链接试，失败再按 album / playlist 链接试。
+			// song 链接命中后走单曲下载；album/playlist 命中后走批量下载。
+			if pl, songs, perr := m.ParsePlaylistLink(link); perr == nil && pl != nil && len(songs) > 0 {
+				fmt.Printf("歌单: %s（%d 首）\n\n", pl.Name, len(songs))
+				for i := range songs {
+					songs[i].Platform = m.Name()
+					songs[i].TrackTotal = len(songs)
+				}
+				dirName := downloader.AlbumDirName(pl.Name, "")
+				if dirName == "" {
+					dirName = pl.ID
+				}
+				runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName)
+				return
+			}
+			if pl, songs, perr := m.ParseAlbumLink(link); perr == nil && pl != nil && len(songs) > 0 {
+				fmt.Printf("专辑: %s（%d 首）\n\n", pl.Name, len(songs))
+				for i := range songs {
+					songs[i].Platform = m.Name()
+					songs[i].TrackTotal = len(songs)
+				}
+				dirName := downloader.AlbumDirName(pl.Name, "")
+				if dirName == "" {
+					dirName = pl.ID
+				}
+				runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName)
+				return
+			}
+			// 单曲链接（也可能是 album/playlist 链接但上面没命中，此时按单曲解析）
+			song, serr := m.ParseLink(link)
+			if serr != nil {
+				fail("解析链接失败: %v\n%s", serr, linkFormatHint(platform))
+			}
+			fmt.Printf("歌曲: %s - %s（专辑: %s）\n", song.Artist, song.Title, song.Album)
+			songs := []client.Song{*song}
+			for i := range songs {
+				songs[i].Platform = m.Name()
+				songs[i].TrackTotal = len(songs)
+			}
+			dirName := ""
+			runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName)
+			return
+		}
 	}
 
 	// 整张专辑下载（队列顺序下载，防限流）
@@ -624,8 +931,10 @@ func main() {
 		}
 	}
 
-	// 获取文件名模板
-	fileName := cfg.Default.FileNamePattern()
+	// 获取文件名模板（fileName 已在扩展功能区声明；此处仅补齐默认值）
+	if fileName == "" {
+		fileName = cfg.Default.FileNamePattern()
+	}
 	if fileName == "" {
 		fileName = "{artist} - {title}"
 	}
@@ -749,6 +1058,12 @@ func main() {
 	fmt.Printf("正在获取下载链接: %s - %s ...\n", song.Artist, song.Title)
 	url, err := svc.GetSongURL(song.ID)
 	if err != nil {
+		// VIP 检测提示：kugou/soda 取链失败时查一下 cookie 是否 VIP，给出明确原因。
+		if m, ok := svc.(*client.MusicLib); ok && (platform == "kugou" || platform == "soda") {
+			if isVip, verr := m.IsVipAccount(); verr == nil && !isVip {
+				fail("获取下载链接失败: %v\n  提示: 当前 %s 账号非 VIP，高音质直链需要登录态（可用 -qr-login 扫码）\n", err, m.Name())
+			}
+		}
 		fail("获取下载链接失败: %v\n", err)
 	}
 	song.URL = url
