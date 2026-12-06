@@ -28,6 +28,7 @@
 - **下载历史 / 去重**：`-history` 记录已下载曲目，避免重复下载
 - **增量同步**：`-sync` 对专辑/歌单只下载没听过的新曲目
 - **音质自动降级**：目标音质拿不到链接时自动往下试一档（`-no-fallback` 可关）
+- **只搜不下载**：`-search-only`（`-so` / `-S`）打印搜索结果后直接退出，适合先看看有什么再决定下哪首
 - **歌词多源回退**：本平台歌词缺失时依次试其他平台，带版本/时长校验避免拿错歌
 - **断点续传**：下载中断后重试走 HTTP `Range` 只补剩余字节，边车记录防止换链接后拼错文件
 - **基于 [`music-lib`](https://github.com/guohuiyuan/music-lib)**：多平台接口封装（搜索/取直链/登录/歌词）构建在该库之上，详见「免责声明」
@@ -54,6 +55,17 @@ go build -o mgd ./cmd/mgd/
 
 # 酷我（免登录即可拿 320k / FLAC 无损）
 ./mgd -p kuwo -k "周杰伦 晴天" -i 1 -q flac -ly
+```
+
+只想搜搜看、先不下载——加 `-search-only`（别名 `-so` / `-S`）：
+
+```bash
+# 只列出搜索结果，不取链接、不写文件
+./mgd -p kugou -k "海阔天空" -S
+
+# 同样适用于 MV 搜索和专辑/歌单搜索
+./mgd -p kugou -mvk "海阔天空" -S
+./mgd -p kuwo -k "海阔天空" -type album -S
 ```
 
 登录成功后，概念版开关会自动写入配置，之后**不用再带 `-lite`**。
@@ -103,6 +115,7 @@ go build -o mgd ./cmd/mgd/
 | `-cat-page` | `-catp` | 歌单分页页码（配合 `-cat-id`/`-my-playlists`，从 1 起） |
 | `-cat-limit` | `-catl` | 歌单分页大小（配合 `-cat-id`/`-my-playlists`，默认 30） |
 | `-my-playlists` | `-mypl` | 列出当前登录账号的用户歌单（需 `-cookie`） |
+| `-search-only` | `-so` `-S` | 只搜索不下载：打印结果后退出（配合 `-keyword`/`-mv-search`/`-type album\|playlist`） |
 | `-login-type` | `-ltype` | 二维码登录方式：`ptlogin2`（默认）\|`wx`（仅 QQ 音乐，配合 `-qr-login`） |
 | `-concurrency` | `-cc` `-jobs` | 并发下载数（默认 1 保持节流；>1 时专辑下载走并发队列） |
 | `-proxy` | `-px` | HTTP/HTTPS/SOCKS5 代理，如 `http://127.0.0.1:7890`（云 IP 被限流时用） |

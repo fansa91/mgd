@@ -62,6 +62,12 @@ func linkFormatHint(platform string) string {
 	}
 }
 
+// searchOnlySummary 是 -search-only 的收尾行：告诉用户搜到多少条、以及这里主动跳过了下载。
+// noun 用「条」计歌曲，用「个」计专辑/歌单/MV。
+func searchOnlySummary(n int, noun string) string {
+	return fmt.Sprintf("共 %d %s（-search-only 已启用，未下载）", n, noun)
+}
+
 func main() {
 	// 长名 / 简写。别名用同一个 flag.Value 注册，写哪个都改同一个变量。
 	fs := &flagSet{fs: flag.CommandLine, set: make(map[string]bool)}
@@ -77,6 +83,8 @@ func main() {
 	var isLite, login, qrLogin, withLyric, lrcFile, albumDir, trackPrefix, allMeta, flatAlbum bool
 	var showTop, showHot, showCat, showMyPL bool
 	var loginType string
+	// 只搜索不下载：打印结果后退出，不取下载链接、不写文件。
+	var searchOnly bool
 	// 本次新增：并发下载 / 代理 / 批量任务 / 下载历史 / 增量同步 / 音质自动降级
 	var concurrency int
 	var proxyURL, batchFile, historyFile, syncStateFile string
@@ -133,6 +141,8 @@ func main() {
 	fs.StringVar(&syncStateFile, "", "增量同步状态文件（配合 -sync 只下新增曲目）", "sync-file", "sf")
 	fs.BoolVar(&useSync, false, "对专辑/歌单启用增量同步：比对远端后只下载未见过的新曲目", "sync")
 	fs.BoolVar(&noFallback, false, "关闭音质自动降级：下载失败时不再尝试下一档可用音质", "no-fallback", "nofb")
+	// 与 -keyword / -mv-search / -type album|playlist 配合：只打印搜索结果，不下载。
+	fs.BoolVar(&searchOnly, false, "只搜索不下载：打印结果后退出", "search-only", "so", "S")
 
 	flag.Usage = fs.Usage
 	flag.Parse()
@@ -931,6 +941,11 @@ func main() {
 				}
 				fmt.Printf("  %d) %s - %s [%s]%s\n", i+1, mv.Artist, mv.Title, mv.ID, sizeStr)
 			}
+			// -search-only：只列 MV 搜索结果，不获取播放地址、不下载。
+			if searchOnly {
+				fmt.Printf("\n%s\n", searchOnlySummary(len(mvs), "个 MV"))
+				return
+			}
 			selIdx := index
 			if selIdx == 0 {
 				selIdx = cfg.Default.Index
@@ -1049,6 +1064,12 @@ func main() {
 			fmt.Printf("  %d) %s [%s]\n", i+1, p.Name, p.ID)
 		}
 
+		// -search-only：只列专辑/歌单目录，不进入下载。
+		if searchOnly {
+			fmt.Printf("\n%s\n", searchOnlySummary(len(pls), "个"+label))
+			return
+		}
+
 		selIdx := index
 		if selIdx == 0 {
 			selIdx = cfg.Default.Index
@@ -1104,6 +1125,12 @@ func main() {
 	fmt.Println("\n搜索结果:")
 	for i, s := range songs {
 		fmt.Printf("  %d) %s - %s (专辑: %s, 时长: %ds)\n", i+1, s.Artist, s.Title, s.Album, s.Duration)
+	}
+
+	// -search-only：到此为止，不取链接、不下载。
+	if searchOnly {
+		fmt.Printf("\n%s\n", searchOnlySummary(len(songs), "条结果"))
+		return
 	}
 
 	// 确定下载索引
