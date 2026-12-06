@@ -106,11 +106,26 @@ config.d/
 | `fileNameTemplate` | string | — | `fileName` 的别名，两者都认，优先用这个 |
 | `albumFileName` | string | `"{artist} - {title}"` | 专辑内单曲的文件名模板 |
 | `lyric` | bool | `false` | 获取歌词并写入标签（含翻译） |
-| `lrcFile` | bool | `false` | 额外写同名 `.lrc` 边车文件（逐字格式） |
+| `lrcFile` | bool | `false` | 额外写同名 `.lrc` 边车文件（逐字格式）；**依赖 `lyric`**，单独开启无效 |
 | `trackPrefix` | bool | `false` | 文件名加音轨号前缀（`"01 - "`） |
 | `quality` | string | `"128"` | 默认音质，见下 |
 | `albumDir` | bool | `true` | 专辑下载放进 `<保存目录>/<专辑名>/` |
 | `albumInterval` | int | `2` | 专辑队列下载间隔秒数（防限流） |
+
+### 歌词的三个开关
+
+`lyric` 是总开关，另外两个只在它开启后有分别：
+
+| 配置项 | 作用 | 依赖 |
+|---|---|---|
+| `lyric` | 抓取歌词并写入标签（含翻译） | — |
+| `lrcFile` | 另存一份同名 `.lrc` 边车文件（逐字 KRC） | 需要 `lyric` |
+| `trackPrefix` | 文件名加音轨号前缀（`"01 - "`） | — |
+
+`lrcFile` 自己不会去抓歌词 —— 它只决定「歌词已经拿到之后，要不要另外
+留一份边车文件」。所以 `lyric: false` + `lrcFile: true` 得到的是零个
+`.lrc`，而不是两个。命令行上同理，只写 `-lrc-file` 时程序会提示补
+`-lyric`；`-lyric -lrc-file`（或 `-meta`）才两者都要。
 
 ### `index`：默认下载哪些编号
 

@@ -145,7 +145,11 @@ func main() {
 	fs.BoolVar(&showMyPL, false, "列出当前登录账号的用户歌单（需 -cookie）", "my-playlists", "mypl")
 	fs.StringVar(&loginType, "", "二维码登录方式：ptlogin2(默认)|wx（仅 qq，-qr-login）", "login-type", "ltype")
 	fs.BoolVar(&withLyric, false, "下载歌词并写入标签（含翻译）", "lyric", "ly", "word")
-	fs.BoolVar(&lrcFile, true, "同时保存 .lrc 边车歌词文件（逐字格式，关闭则只写进标签）", "lrc-file", "lrc", "lf")
+	// 默认 false：它控制「歌词要不要另外留一份 .lrc 边车」，本身不取歌词。
+	// 早先默认 true，但歌词总开关 -lyric 默认 false，于是「只写 -lrc-file」
+	// 会因为没开 lyric 而一个 .lrc 都不生成；反过来「只写 -lyric」又会被
+	// 这个 true 拖着多吐一个边车文件。两边单独都不灵、一组合又多余。
+	fs.BoolVar(&lrcFile, false, "同时保存 .lrc 边车歌词文件（需配合 -lyric，仅写标签时不生效）", "lrc-file", "lrc", "lf")
 	fs.IntVar(&albumInterval, 2, "专辑下载间隔秒数（队列节流，防限流）", "album-interval", "ai", "gap")
 	fs.BoolVar(&albumDir, true, "专辑下载到独立子目录（-flat 可关闭）", "album-dir", "adir")
 	fs.BoolVar(&flatAlbum, false, "专辑歌曲直接放在保存目录，不建专辑子目录", "flat", "noflat")
@@ -171,6 +175,17 @@ func main() {
 		fmt.Printf("mgd version %s\n", version)
 		fmt.Printf("  build time: %s\n", buildTime)
 		fmt.Printf("  git commit: %s\n", gitCommit)
+		os.Exit(0)
+	}
+
+	// 一个 flag 都没给时打印帮助并退出。
+	// 之前会掉到「请指定平台」那一行 —— 一个刚装好、敲了
+	// `mgd` 就回车的人，看到的是一句他没读过的术语，而不是怎么用。
+	// set 里只有真正解析到的 flag，一个都没解析到时长度为 0。
+	// （不能用 flag.NArg()：它只数位置参数，`mgd -p kugou -k ...`
+	//  一个位置参数都没有，照样是 0。）
+	if len(fs.set) == 0 {
+		flag.Usage()
 		os.Exit(0)
 	}
 
@@ -290,9 +305,18 @@ func main() {
 		saveDir:       &saveDir,
 	})
 
+	// -lrc-file 只决定「歌词取到之后要不要另外留一份 .lrc 边车」，
+	// 它自己不会去取歌词。开着它却不开 -lyric 时静默无效最坑人：
+	// 用户以为会有边车文件，下完发现目录里什么都没有。
+	// 命令行与配置两种来源都以这里为准提示一次。
+	if lrcFile && !withLyric {
+		fmt.Println("提示: -lrc-file 需配合 -lyric 才会生成 .lrc 边车文件" +
+			"（两者都要用 -lyric -lrc-file，或一步到位 -meta）")
+	}
+
 	// 确定平台
 	if platform == "" {
-		// 登录模式只支持酷狗 —— 没指定平台就默认酷狗。
+		// 登录模式只支持酷狗 —— 没指定平台就默认酷狗
 		if login || qrLogin {
 			platform = "kugou"
 		} else if len(cfg.Platforms) == 1 {
@@ -1153,6 +1177,15 @@ func main() {
 
 		runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName, concurrency, quality, noFallback)
 		return
+	}
+
+	// 没有任何可下载的目标、也没给搜索词：这是「给了平台但没给关键词」
+	// 的漏参数场景。让它打到远端只会搜回一堆噪声（或空结果），
+	// 不如直接告诉用户还缺哪一项、常用的是哪个 flag。
+	if keyword == "" && albumID == "" && playlistID == "" && mvID == "" &&
+		mvKeyword == "" && link == "" && topID == "" && !showHot && batchFile == "" {
+		fail("请指定搜索关键词：-keyword <关键词>（简写 -k），" +
+			"或改用 -album / -playlist / -mv / -top / -hot 直接指定目标")
 	}
 
 	fmt.Printf("正在 %s 搜索: %s ...\n", platform, keyword)

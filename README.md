@@ -101,7 +101,7 @@ go build -o mgd ./cmd/mgd/
 | `-playlist` | `-l` `-pl` | 下载整个歌单（歌单 id） |
 | `-type` | `-t` `-search` | 搜索目标：`song`（默认）\|`album`\|`playlist`（配合 `-keyword` 批量下载） |
 | `-lyric` | `-ly` `-word` | 下载歌词并写入标签（含翻译） |
-| `-lrc-file` | `-lrc` `-lf` | 额外写 `.lrc` 边车文件 |
+| `-lrc-file` | `-lrc` `-lf` | 额外写 `.lrc` 边车文件（**需配合 `-lyric`**，自己不会取歌词） |
 | `-track-prefix` | `-tp` `-no` `-trk` | 文件名加音轨号前缀 |
 | `-meta` | `-all-meta` `-M` | 一键开启上面三项 |
 | `-login` | `-lg` | 执行酷狗验证码登录并保存 Cookie 到配置文件 |
@@ -142,6 +142,11 @@ go build -o mgd ./cmd/mgd/
 ```
 
 一次性打开：**歌词 + `.lrc` 边车文件 + 音轨号前缀**。
+
+歌词这条注意：`-lrc-file` 只管「歌词取到之后要不要另外留一份 `.lrc`」，
+它自己不会触发歌词抓取。只写 `-lrc-file` 而没开 `-lyric` 时一个 `.lrc`
+都不会生成，程序会提示你补上 `-lyric`；反过来只写 `-lyric` 就只写进标签，
+不会顺手下发边车文件。
 
 ---
 
@@ -262,7 +267,8 @@ QQ 音乐的默认二维码走 `ptlogin2`，在云服务器 / 频繁登录环境
 歌词有两种形态：
 
 - **普通 LRC** —— 写进标签（`LYRICS` / `USLT`），整行时间轴，播放器普遍支持
-- **逐字 KRC** —— 写成同名 `.lrc` 边车文件，需要 `-lrc-file` 开启
+- **逐字 KRC** —— 写成同名 `.lrc` 边车文件，需要 `-lyric -lrc-file`
+  一起给（或一步到位 `-meta`）
 
 翻译歌词单独一条（`TRANSLATION` / `USLT` 描述符 `translation`），没有翻译时自动省略。
 
