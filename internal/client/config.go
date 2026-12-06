@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 )
 
@@ -111,6 +112,22 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if cfg.Default.AlbumInterval <= 0 {
 		cfg.Default.AlbumInterval = 2
+	}
+
+	// --- schema 校验：字段取值范围 ---
+	validQuality := map[string]bool{
+		"128": true, "320": true, "flac": true, "high": true,
+		"multitrack": true, "magic_128": true, "magic_320": true,
+		"magic_flac": true, "magic_high": true, "": true,
+	}
+	if !validQuality[cfg.Default.Quality] {
+		return nil, fmt.Errorf("无效音质 %q，可选: 128|320|flac|high|multitrack|magic_*", cfg.Default.Quality)
+	}
+	if cfg.Default.Index < 0 {
+		return nil, fmt.Errorf("index 不能为负数（当前 %d）", cfg.Default.Index)
+	}
+	if cfg.Default.AlbumInterval < 0 {
+		return nil, fmt.Errorf("albumInterval 不能为负数（当前 %d）", cfg.Default.AlbumInterval)
 	}
 	return &cfg, nil
 }

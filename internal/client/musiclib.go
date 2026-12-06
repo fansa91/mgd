@@ -1,11 +1,12 @@
 package client
 
 import (
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/rand"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -199,7 +200,7 @@ func kuwoDirectURL(rid, br string) (string, error) {
 	if rid == "" {
 		return "", fmt.Errorf("酷我: rid 为空")
 	}
-	user := fmt.Sprintf("C_APK_guanwang_%d%d", time.Now().UnixNano(), rand.Intn(1000000))
+	user := fmt.Sprintf("C_APK_guanwang_%d%d", time.Now().UnixNano(), randIntn(1000000))
 	q := url.Values{}
 	q.Set("f", "web")
 	q.Set("source", "kwplayercar_ar_6.0.0.9_B_jiakong_vh.apk")
@@ -248,14 +249,32 @@ func kuwoDirectURL(rid, br string) (string, error) {
 	return parsed.Data.URL, nil
 }
 
+// randIntn 用 crypto/rand 取 [0, n) 范围内的随机整数（n 必须 > 0）。
+func randIntn(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		// crypto/rand 读取失败极罕见，退化为固定值 0
+		return 0
+	}
+	return int(binary.BigEndian.Uint64(b) % uint64(n))
+}
+
+// randInt63n 用 crypto/rand 取 [0, n) 范围内的随机 int64。
+func randInt63n(n int) int {
+	return randIntn(n)
+}
+
 // randomChinaIP 生成随机的中国大陆 IP（用于 X-Forwarded-For 伪装）。
 func randomChinaIP() string {
 	prefixes := [][2]int{
 		{116, 255}, {116, 228}, {218, 192}, {124, 0}, {14, 132},
 		{183, 14}, {58, 14}, {113, 116}, {120, 230},
 	}
-	p := prefixes[rand.Intn(len(prefixes))]
-	return fmt.Sprintf("%d.%d.%d.%d", p[0], p[1], rand.Intn(254)+1, rand.Intn(254)+1)
+	p := prefixes[randIntn(len(prefixes))]
+	return fmt.Sprintf("%d.%d.%d.%d", p[0], p[1], randIntn(254)+1, randIntn(254)+1)
 }
 
 // qqVkeyURL 直接请求 QQ 音乐的 vkey 接口取指定音质直链。
@@ -277,7 +296,7 @@ func qqVkeyURL(songMID, quality, cookie string) (string, error) {
 	if uin == "" {
 		uin = "0"
 	}
-	guid := fmt.Sprintf("%d", rand.Int63n(9000000000)+1000000000)
+	guid := fmt.Sprintf("%d", randInt63n(9000000000)+1000000000)
 
 	comm := `{"cv":4747474,"ct":24,"format":"json","inCharset":"utf-8","outCharset":"utf-8",` +
 		`"notice":0,"platform":"yqq.json","needNewCode":1,"uin":` + uin + `}`

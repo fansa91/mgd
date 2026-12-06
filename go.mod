@@ -1,6 +1,6 @@
 module mgd
 
-go 1.27.4
+go 1.25.0
 
 require (
 	github.com/guohuiyuan/music-lib v1.1.2
