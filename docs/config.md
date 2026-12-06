@@ -18,6 +18,41 @@ mgd -p kugou ...              # 沿用配置 -> 概念版
 mgd -p kugou -is-lite=false ... # 显式覆盖 -> 标准版
 ```
 
+## 配置格式
+
+文件名后缀决定用哪个解析器：`.json` / `.toml` / `.yaml` / `.yml`。
+
+```bash
+mgd -c config.toml
+mgd -c config.yaml
+```
+
+字段与 JSON 版一一对应，详见 [`config.example.toml`](../config.example.toml) 与
+[`config.example.yaml`](../config.example.yaml)。
+
+### config.d/ 覆盖层
+
+主配置同目录下的 `config.d/` 目录里，所有 `*.json` / `*.toml` / `*.yaml` / `*.yml`
+会**按文件名排序依次合并**，后者胜出：
+
+```text
+config.json
+config.d/
+  10-team.toml      # 团队共享（入 git）
+  20-local.yaml     # 本机私有，如 cookie（不入 git）
+```
+
+忽略项：隐藏文件（`.` 开头，方便临时停用）、`~` 结尾的编辑器备份、非配置扩展名、
+子目录（不递归）。
+
+合并语义（有意的取舍 —— JSON/YAML/TOML 都分不清「没写」和「写成空值」）：
+
+| 类型 | 规则 | 副作用 |
+|---|---|---|
+| 标量（字符串/整数） | 非零才覆盖 | `index: 0`、`albumInterval: 0` 在覆盖层里等于「不设置」 |
+| 布尔 | `true` 才覆盖 | 覆盖层无法把 `lyric`/`lrcFile`/`trackPrefix`/`albumDir` 改回 `false`，需要反向值请改主配置 |
+| `platforms` | 按 key 合并 | 新 key 整个插入，已有 key 逐字段覆盖，不会丢 key |
+
 ## platforms
 
 每个平台一个对象。

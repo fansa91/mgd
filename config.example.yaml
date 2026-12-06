@@ -1,0 +1,77 @@
+# mgd 配置文件示例（YAML）
+#
+# 用法：mgd -config config.yaml
+# 也可省略 -config：CLI 会自动在同目录寻找 config.json / config.toml / config.yaml。
+# 想按环境/机器叠加小改，可把片段放进同目录 config.d/ 下的 *.toml / *.yaml / *.json，
+# 按文件名排序依次生效，后者覆盖前者。
+#
+# 注意：mgd 的 YAML 解析器对键名大小写不敏感，
+# 因此 baseURL、isLite、albumInterval 这类驼峰键无需加引号即可命中。
+
+# ---------------------------------------------------------------------------
+# 平台配置：登录态与接口地址都按平台隔离
+# ---------------------------------------------------------------------------
+
+platforms:
+  kugou:
+    baseURL: https://gateway.kugou.com
+    cookie: "token=xxxx; userid=123456; t1=xxxx"
+    # isLite：使用酷狗精简版接口（部分账号必须开启）
+    isLite: true
+    # device：酷狗设备身份（dfid/guid/mid），使验证码与登录共用同一设备。
+    # 一般由登录流程自动写入，无需手填。
+    # device:
+    #   guid: b82ff3b0a7f0e5be3afb7b49d86f9462
+    #   mid: "257209975551472731454145626970233521921"
+    #   dfid: 4Wyhlb2dLjgY10MWH14ga5RV
+    #   dev: POGQMDUEPH
+    #   mac: "QT:72:7D:CW:JW:0W"
+
+  netease:
+    baseURL: http://music.163.com
+    # 网易云音乐 cookie（含 NMTID 与登录令牌）
+    cookie: "NMTID=...; NeteaseCloudMusicToken=..."
+
+  qq:
+    baseURL: https://c.y.qq.com
+    # QQ 音乐 cookie（uin + openid 决定歌单/下载权限）
+    cookie: "qqmusic_openid=...; qqmusic_uin=..."
+
+  kuwo:
+    baseURL: https://mobi.kuwo.cn
+    # 酷我音乐无需登录即可下载大部分曲库
+
+# ---------------------------------------------------------------------------
+# 默认配置：全局下载行为
+# ---------------------------------------------------------------------------
+
+default:
+  # 下载目录（默认 "."，即当前工作目录）
+  saveDir: "."
+
+  # 默认选中的歌曲序号（从 1 开始；0 或负值视为未设置）
+  index: 1
+
+  # 单曲文件名模板，可用占位符：{artist} {title} {album} {platform}
+  fileName: "{artist} - {title}"
+  # fileNameTemplate 与 fileName 等价，两个名字都认；优先使用 fileNameTemplate
+  fileNameTemplate: "{artist} - {title}"
+
+  # 专辑内单曲的文件名模板（专辑目录名由 albumDir 单独决定）
+  albumFileName: "{artist} - {title}"
+
+  # 是否获取歌词并写入音频标签
+  lyric: false
+  # 是否额外写出 .lrc 边车歌词文件（逐字格式）。默认 false：
+  # 歌词只写进标签，不产生额外文件。
+  lrcFile: false
+  # 文件名是否加音轨号前缀（如 "01 - "）
+  trackPrefix: false
+
+  # 默认下载音质：128 | 320 | flac | high | multitrack | magic_*
+  quality: "128"
+
+  # 专辑下载时是否放进以专辑名命名的子目录
+  albumDir: true
+  # 专辑队列下载的间隔秒数（防限流，默认 2）
+  albumInterval: 2

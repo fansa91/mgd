@@ -50,6 +50,10 @@ type DefaultConfig struct {
 	AlbumDir bool `json:"albumDir,omitempty"`
 	// AlbumInterval 是专辑队列下载的间隔秒数（防限流）。
 	AlbumInterval int `json:"albumInterval,omitempty"`
+	// ProxyURL 是全局默认代理地址（云 IP 被限流时用），例如
+	// http://127.0.0.1:7890、socks5://127.0.0.1:1080。
+	// 命令行 -proxy 优先于此字段。
+	ProxyURL string `json:"proxyUrl,omitempty"`
 }
 
 // FileNamePattern 返回文件名模板（优先 FileNameTemplate，其次 FileName）。

@@ -27,6 +27,17 @@ func NewMVClient(platform, cookie string) *MVClient {
 	}
 }
 
+// SetProxy 为 MV 客户端挂上代理（空串清除）。
+func (c *MVClient) SetProxy(proxyURL string) {
+	if proxyURL == "" {
+		c.client.Transport = nil
+		return
+	}
+	if u, err := ParseProxyURL(proxyURL); err == nil && u != nil {
+		c.client.Transport = &http.Transport{Proxy: http.ProxyURL(u)}
+	}
+}
+
 // MVInfo 描述一个可下载的 MV。
 type MVInfo struct {
 	ID       string

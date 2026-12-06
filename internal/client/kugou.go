@@ -679,6 +679,20 @@ func (k *Kugou) ensureDFID() error {
 	return nil
 }
 
+// SetProxy 为本客户端挂上代理。
+//
+// 云服务器 IP 常被酷狗风控，从本地机器或海外代理走一遍会恢复正常。
+// 传空字符串清除代理。
+func (k *Kugou) SetProxy(proxyURL string) {
+	if proxyURL == "" {
+		k.http.Transport = nil
+		return
+	}
+	if u, err := ParseProxyURL(proxyURL); err == nil && u != nil {
+		k.http.Transport = &http.Transport{Proxy: http.ProxyURL(u)}
+	}
+}
+
 // SetQuality 设置下载音质（128 / 320 / flac / high）。
 func (k *Kugou) SetQuality(q Quality) {
 	switch q {

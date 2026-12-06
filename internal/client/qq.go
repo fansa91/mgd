@@ -46,6 +46,18 @@ func NewQQMusic(opt Option) *QQMusic {
 
 func (q *QQMusic) Name() string { return "QQ音乐" }
 
+// SetProxy 为本客户端挂上代理（空串清除）。QQ 音乐的新登录域名会被防火墙拦截，
+// 走代理是常见规避手段。
+func (q *QQMusic) SetProxy(proxyURL string) {
+	if proxyURL == "" {
+		q.http.Transport = nil
+		return
+	}
+	if u, err := ParseProxyURL(proxyURL); err == nil && u != nil {
+		q.http.Transport = &http.Transport{Proxy: http.ProxyURL(u)}
+	}
+}
+
 // zzc_sign 算法常量（来自 QQMusicApi qqmusic_api/algorithms/sign.py）
 var (
 	part1Indexes   = []int{23, 14, 6, 36, 16, 7, 19}

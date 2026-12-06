@@ -2,8 +2,6 @@ package downloader
 
 import (
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,52 +36,16 @@ func (d *Downloader) StreamDownload(song client.Song, saveDir string) (string, e
 	savePath := filepath.Join(saveDir, filename)
 	tmpPath := savePath + ".part"
 
-	// --- 1) 打开临时文件 ---
-	tmp, err := os.Create(tmpPath)
+	// --- 1) 下载音频数据（带重试 + Range 续传） ---
+	written, err := d.downloadAudioWithRetry(song.URL, tmpPath, refererFor(song))
 	if err != nil {
 		return "", err
-	}
-	defer func() {
-		tmp.Close()
-		// 失败时清理半成品
-		if err != nil {
-			os.Remove(tmpPath)
-		}
-	}()
-
-	// --- 2) 发起请求 ---
-	req, err := http.NewRequest(http.MethodGet, song.URL, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("User-Agent", client.DefaultUA)
-	req.Header.Set("Referer", refererFor(song))
-
-	resp, err := d.httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("download %s: %w", song.Title, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", fmt.Errorf("%s status %d: %s", song.URL, resp.StatusCode, string(body))
-	}
-
-	// --- 3) 流式写音频数据 ---
-	written, err := io.Copy(tmp, resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("写入音频数据: %w", err)
 	}
 	if written == 0 {
 		return "", fmt.Errorf("下载内容为空")
 	}
 
-	// --- 4) 收尾：加标签 ---
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-
-	// 封面
+	// --- 2) 封面 ---
 	coverData, coverMime := song.CoverData, song.CoverMime
 	if coverData == nil && song.CoverURL != "" {
 		coverData, coverMime, err = d.fetchCover(song.CoverURL)
@@ -92,12 +54,15 @@ func (d *Downloader) StreamDownload(song client.Song, saveDir string) (string, e
 		}
 	}
 
+	// --- 3) 加标签 ---
 	tag := buildTag(song, coverData, coverMime)
 	if err := applyTagToFile(tmpPath, ext, tag); err != nil {
+		os.Remove(tmpPath)
+		cleanResumeNote(tmpPath)
 		return "", fmt.Errorf("写入标签: %w", err)
 	}
 
-	// .lrc 边车
+	// --- 4) .lrc 边车 ---
 	if song.KRC != "" {
 		lrcPath := strings.TrimSuffix(tmpPath, ext) + ".lrc"
 		if werr := os.WriteFile(lrcPath, []byte(song.KRC), 0o644); werr != nil {
@@ -107,8 +72,11 @@ func (d *Downloader) StreamDownload(song client.Song, saveDir string) (string, e
 
 	// --- 5) 原子改名 ---
 	if err := os.Rename(tmpPath, savePath); err != nil {
+		os.Remove(tmpPath)
+		cleanResumeNote(tmpPath)
 		return "", err
 	}
+	cleanResumeNote(tmpPath)
 	return savePath, nil
 }
 

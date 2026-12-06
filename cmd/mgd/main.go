@@ -4,13 +4,17 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"mgd/internal/batchfile"
 	"mgd/internal/client"
 	"mgd/internal/downloader"
+	"mgd/internal/history"
+	"mgd/internal/syncstate"
 )
 
 // 版本信息（通过 -ldflags 注入）
@@ -73,6 +77,10 @@ func main() {
 	var isLite, login, qrLogin, withLyric, lrcFile, albumDir, trackPrefix, allMeta, flatAlbum bool
 	var showTop, showHot, showCat, showMyPL bool
 	var loginType string
+	// 本次新增：并发下载 / 代理 / 批量任务 / 下载历史 / 增量同步 / 音质自动降级
+	var concurrency int
+	var proxyURL, batchFile, historyFile, syncStateFile string
+	var noFallback, useSync bool
 
 	fs.StringVar(&configPath, "config.json", "配置文件路径", "config", "c")
 	fs.StringVar(&platform, "", "平台：qq|netease|kugou|kuwo|migu|soda", "platform", "p")
@@ -117,6 +125,15 @@ func main() {
 	// -meta 是一站式开关：一次性打开歌词 + .lrc 边车 + 音轨号前缀。
 	fs.BoolVar(&allMeta, false, "一键开启：歌词 + .lrc 边车文件 + 音轨号前缀", "meta", "all-meta", "M")
 
+	// ---- 并发下载 / 代理 / 批量 / 历史 / 同步 / 音质降级 ----
+	fs.IntVar(&concurrency, 1, "并发下载数（默认1保持节流；>1 时专辑下载走并发队列）", "concurrency", "cc", "jobs")
+	fs.StringVar(&proxyURL, "", "HTTP/HTTPS/SOCKS5 代理，如 http://127.0.0.1:7890（云 IP 被限流时用）", "proxy", "px")
+	fs.StringVar(&batchFile, "", "批量任务文件：每行「平台<分隔符>关键词[<分隔符>音质]」，一次跑完", "batch", "bf")
+	fs.StringVar(&historyFile, "", "下载历史/去重记录文件（与 -sync 配合可避免重复下载）", "history", "hf")
+	fs.StringVar(&syncStateFile, "", "增量同步状态文件（配合 -sync 只下新增曲目）", "sync-file", "sf")
+	fs.BoolVar(&useSync, false, "对专辑/歌单启用增量同步：比对远端后只下载未见过的新曲目", "sync")
+	fs.BoolVar(&noFallback, false, "关闭音质自动降级：下载失败时不再尝试下一档可用音质", "no-fallback", "nofb")
+
 	flag.Usage = fs.Usage
 	flag.Parse()
 
@@ -130,10 +147,54 @@ func main() {
 	// 记录哪些命令行参数被显式指定 —— 未指定的用配置文件里的值。
 	setFlags := fs.set
 
-	// 加载配置文件
-	cfg, err := client.LoadConfig(configPath)
+	// 加载配置文件。默认支持 config.json，另外按扩展名/内容嗅辩支持 TOML/YAML，
+	// 并叠加 <config.d/> 目录下的覆盖层（按文件名排序，后者胜出）。
+	cfg, appliedOverrides, err := client.LoadConfigWithOverrides(configPath)
 	if err != nil {
 		fail("加载配置文件失败: %v\n", err)
+	}
+	for _, name := range appliedOverrides {
+		fmt.Printf("已应用配置覆盖: %s\n", name)
+	}
+
+	// -sync 未指定 -sync-file 时给一个默认路径（与配置文件同目录），
+	// 否则 syncstate.Load("") 会把状态写在进程 cwd 下、多目录下载时互相覆盖。
+	if useSync && syncStateFile == "" {
+		syncStateFile = strings.TrimSuffix(configPath, filepath.Ext(configPath)) + ".sync.json"
+		fmt.Printf("增量同步状态文件: %s（可用 -sync-file 覆盖）\n", syncStateFile)
+	}
+
+	// -proxy：命令行优先，其次配置文件里的 proxyUrl 字段。
+	// music-lib 内部各平台的 http.Client 是自建的、没有注入点，
+	// 所以这里同时设进程级 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY，
+	// 让那些请求也走同一个代理。
+	if !setFlags["proxy"] {
+		proxyURL = cfg.Default.ProxyURL
+	}
+	if proxyURL != "" {
+		if _, perr := client.ParseProxyURL(proxyURL); perr != nil {
+			fail("-proxy 地址无效: %v\n", perr)
+		}
+		client.SetProcessProxy(mustParseProxy(proxyURL))
+		fmt.Printf("使用代理: %s\n", proxyURL)
+	}
+
+	// 批量任务模式优先：-batch 指定后，后面的平台/关键词都从这个文件读。
+	if batchFile != "" {
+		runBatchMode(batchFile, cfg, batchOptions{
+			concurrency: concurrency,
+			proxyURL:    proxyURL,
+			useSync:     useSync,
+			syncFile:    syncStateFile,
+			historyFile: historyFile,
+			noFallback:  noFallback,
+			withLyric:   withLyric,
+			lrcFile:     lrcFile,
+			trackPrefix: trackPrefix,
+			albumDir:    albumDir,
+			interval:    albumInterval,
+		})
+		return
 	}
 
 	// -meta 是一站式开关：打开歌词 + .lrc 边车 + 音轨号前缀。
@@ -548,7 +609,7 @@ func main() {
 			if dirName == "" {
 				dirName = sel.ID
 			}
-			runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName)
+			runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName, concurrency, quality, noFallback)
 			return
 		}
 
@@ -596,7 +657,7 @@ func main() {
 			if dirName == "" {
 				dirName = sel.ID
 			}
-			runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName)
+			runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName, concurrency, quality, noFallback)
 			return
 		}
 
@@ -636,7 +697,7 @@ func main() {
 			if dirName == "" {
 				dirName = topID
 			}
-			runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName)
+			runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName, concurrency, quality, noFallback)
 			return
 		}
 
@@ -662,7 +723,7 @@ func main() {
 			if dirName == "" {
 				dirName = "hot"
 			}
-			runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName)
+			runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName, concurrency, quality, noFallback)
 			return
 		}
 
@@ -680,7 +741,7 @@ func main() {
 				if dirName == "" {
 					dirName = pl.ID
 				}
-				runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName)
+				runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName, concurrency, quality, noFallback)
 				return
 			}
 			if pl, songs, perr := m.ParseAlbumLink(link); perr == nil && pl != nil && len(songs) > 0 {
@@ -693,7 +754,7 @@ func main() {
 				if dirName == "" {
 					dirName = pl.ID
 				}
-				runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName)
+				runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName, concurrency, quality, noFallback)
 				return
 			}
 			// 单曲链接（也可能是 album/playlist 链接但上面没命中，此时按单曲解析）
@@ -708,7 +769,7 @@ func main() {
 				songs[i].TrackTotal = len(songs)
 			}
 			dirName := ""
-			runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName)
+			runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName, concurrency, quality, noFallback)
 			return
 		}
 	}
@@ -790,7 +851,7 @@ func main() {
 		// 专辑内单曲的文件名模板（默认 "{artist} - {title}"）
 		albumTpl := cfg.Default.AlbumFileNamePattern()
 
-		runBatchDownload(cfg, svc, kg, ml, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, albumTpl)
+		runBatchDownload(cfg, svc, kg, ml, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, albumTpl, concurrency, quality, noFallback)
 		return
 	}
 
@@ -842,7 +903,7 @@ func main() {
 		if m, ok := svc.(*client.MusicLib); ok {
 			ml = m
 		}
-		runBatchDownload(cfg, svc, nil, ml, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, albumTpl)
+		runBatchDownload(cfg, svc, nil, ml, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, albumTpl, concurrency, quality, noFallback)
 		return
 	}
 
@@ -1026,7 +1087,7 @@ func main() {
 			dirName = sel.ID
 		}
 
-		runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName)
+		runBatchDownload(cfg, svc, nil, m, songs, dirName, saveDir, albumDir, withLyric, lrcFile, trackPrefix, albumInterval, fileName, concurrency, quality, noFallback)
 		return
 	}
 
@@ -1207,9 +1268,13 @@ func newService(platform, baseURL string, isLite bool, cookie string, quality st
 //
 // dirName 非空且 albumDir 为真时，会把 <saveDir>/<dirName>/ 作为目标目录；
 // 否则直接用 saveDir。tpl 是文件名模板。
+//
+// concurrency 是 -concurrency 的值：>1 走并发队列，<=1 保持原来的顺序节流。
+// quality 是用户请求的音质（降级失败的起点）；noFallback 为真时不做降级。
 func runBatchDownload(cfg *client.Config, svc client.Service, kg *client.Kugou, ml *client.MusicLib,
 	songs []client.Song, dirName string, saveDir string, albumDir bool, withLyric bool,
-	lrcFile bool, trackPrefix bool, albumInterval int, tpl string) {
+	lrcFile bool, trackPrefix bool, albumInterval int, tpl string, concurrency int,
+	quality string, noFallback bool) {
 	// 目录：默认 <保存目录>/<dirName>/
 	targetDir := saveDir
 	if targetDir == "" {
@@ -1228,7 +1293,10 @@ func runBatchDownload(cfg *client.Config, svc client.Service, kg *client.Kugou, 
 	}
 
 	// 逐首准备元数据（歌词、链接），再交给队列下载
-	dl := downloader.New(client.DefaultTimeout, 1, tpl)
+	if concurrency < 1 {
+		concurrency = 1
+	}
+	dl := downloader.New(client.DefaultTimeout, concurrency, tpl)
 	dl.SetTrackPrefix(trackPrefix)
 	ad := downloader.NewAlbumDownloader(dl, time.Duration(albumInterval)*time.Second)
 
@@ -1250,8 +1318,8 @@ func runBatchDownload(cfg *client.Config, svc client.Service, kg *client.Kugou, 
 				fmt.Printf("  ⚠️ 歌词获取失败 %s: %v\n", s.Title, lerr)
 			}
 		}
-		// 下载链接
-		u, err := svc.GetSongURL(s.ID)
+		// 下载链接（音质降级：取链失败时沿阶梯换下一档）
+		u, _, err := songURLWithFallback(svc, s.ID, noFallback, quality)
 		if err != nil {
 			fmt.Printf("  ⚠️ 取链接失败 %s: %v\n", s.Title, err)
 			continue
@@ -1263,7 +1331,14 @@ func runBatchDownload(cfg *client.Config, svc client.Service, kg *client.Kugou, 
 	}
 
 	fmt.Println()
-	okCount, failList, dlErr := ad.DownloadAlbum(songs, targetDir)
+	var okCount int
+	var failList []error
+	var dlErr error
+	if concurrency > 1 {
+		okCount, failList, dlErr = ad.DownloadAlbumConcurrent(songs, targetDir, concurrency)
+	} else {
+		okCount, failList, dlErr = ad.DownloadAlbum(songs, targetDir)
+	}
 	if dlErr != nil {
 		fail("下载出错: %v\n", dlErr)
 	}
@@ -1277,20 +1352,357 @@ func runBatchDownload(cfg *client.Config, svc client.Service, kg *client.Kugou, 
 // fetchLyricFor 按平台取歌词。
 // 酷狗走内置客户端（hash 精确匹配 + 关键词回退，支持翻译与逐字 KRC）；
 // music-lib 平台（酷我/网易云/QQ）走其内置歌词接口。
+// fetchLyricFor 取歌词：先试本平台，失败再跨平台回退（multi-source）。
+//
+// 本平台路径保持不变（Kugou 用 hash 精确匹配后关键词，MusicLib 用 GetLyrics），
+// 多源回退只在它彻底失败时介入 —— 避免每首歌都为「本来就有歌词」的曲目
+// 多付 5 个平台的请求。
 func fetchLyricFor(kg *client.Kugou, ml *client.MusicLib, s *client.Song) (*client.LyricResult, error) {
 	if kg != nil {
 		lr, err := kg.FetchLyricByHash(s.ID)
 		if err != nil {
 			lr, err = kg.FetchLyric(s.Title, s.Artist)
 		}
-		return lr, err
+		if err == nil {
+			return lr, nil
+		}
 	}
 	if ml != nil {
-		text, err := ml.GetLyrics(s)
-		if err != nil {
-			return nil, err
+		if text, err := ml.GetLyrics(s); err == nil && strings.TrimSpace(text) != "" {
+			return &client.LyricResult{Lyrics: text, Source: ml.Name()}, nil
 		}
-		return &client.LyricResult{Lyrics: text, Source: ml.Name()}, nil
 	}
-	return nil, fmt.Errorf("无可用的歌词客户端")
+	if kg == nil && ml == nil {
+		return nil, fmt.Errorf("无可用的歌词客户端")
+	}
+	// 本平台没拿到：跨平台回退（order 里带本平台优先，避免重复请求它）。
+	order := lyricOrderFor(kg, ml, s)
+	return client.FetchLyricMultiSource(s, order)
+}
+
+// lyricOrderFor 排出多源回退的平台顺序：当前平台排第一，其余按默认顺序。
+//
+// 本平台的取链路径已经在 fetchLyricFor 里试过且失败了，这里把它排第一
+// 只是为了让错误信息里「第一个失败的平台」与用户所选一致；真正起作用的是
+// 后面的顺序（酷狗歌词库最全，之后是网易云/QQ/酷我/咪咕/汽水）。
+//
+// 传空切片而非 nil：让 client 侧走它自己的默认顺序，这里就不重复一份列表。
+func lyricOrderFor(kg *client.Kugou, ml *client.MusicLib, s *client.Song) []string {
+	current := ""
+	switch {
+	case kg != nil:
+		current = "kugou"
+	case ml != nil:
+		current = ml.Name()
+	}
+	if current == "" {
+		return nil
+	}
+	return []string{current}
+}
+
+// ---------------------------------------------------------------------------
+// 新增功能：并发下载 / 批量任务 / 下载历史 / 增量同步
+// ---------------------------------------------------------------------------
+
+// mustParseProxy 解析代理地址；失败时调用 fail 退出（调用前已校验过一次）。
+func mustParseProxy(raw string) *url.URL {
+	u, err := client.ParseProxyURL(raw)
+	if err != nil || u == nil {
+		fail("无效代理地址 %q: %v\n", raw, err)
+	}
+	return u
+}
+
+// applyProxyToClients 把代理显式挂到本进程 new 出来的 http.Client 上。
+// SetProcessProxy 已经设好进程级环境变量（music-lib 内部请求走它），
+// 这里只补我们自己 new 的那几个客户端。
+func applyProxyToClients(proxyURL string, clients ...interface{}) {
+	if proxyURL == "" {
+		return
+	}
+	_ = mustParseProxy(proxyURL) // 校验一次；各客户端自己解析
+	for _, c := range clients {
+		switch v := c.(type) {
+		case *client.Kugou:
+			v.SetProxy(proxyURL)
+		case *client.Netease:
+			v.SetProxy(proxyURL)
+		case *client.QQMusic:
+			v.SetProxy(proxyURL)
+		case *client.MVClient:
+			v.SetProxy(proxyURL)
+		}
+	}
+}
+
+// batchOptions 汇总批量模式要用到的参数（避免 11 个参数的长签名）。
+type batchOptions struct {
+	concurrency int
+	proxyURL    string
+	useSync     bool
+	syncFile    string
+	historyFile string
+	noFallback  bool
+	withLyric   bool
+	lrcFile     bool
+	trackPrefix bool
+	albumDir    bool
+	interval    int
+}
+
+// runBatchMode 读取批量任务文件，逐条执行「搜索并下载」。
+//
+// 每行格式：平台<分隔符>关键词[<分隔符>音质]，分隔符支持 |、\t、空格。
+// 例：
+//
+//	qq\t周杰伦\tflac
+//	netease | 稻香
+//	kugou 夜曲 320
+func runBatchMode(batchPath string, cfg *client.Config, opts batchOptions) {
+	tasks, err := batchfile.Parse(batchPath)
+	if err != nil {
+		fail("解析批量任务文件 %s 失败: %v\n", batchPath, err)
+	}
+	if len(tasks) == 0 {
+		fail("批量任务文件 %s 里没有有效任务\n", batchPath)
+	}
+
+	saveDir := cfg.Default.SaveDir
+	tpl := fileNameTemplate(cfg, opts.trackPrefix)
+
+	// 下载历史：整个批量过程共用一份
+	var hist *history.History
+	if opts.historyFile != "" {
+		h, herr := history.Load(opts.historyFile)
+		if herr != nil {
+			fmt.Printf("警告: %v\n", herr)
+		}
+		hist = h
+		if hist != nil {
+			fmt.Printf("下载历史: %s（已记录 %d 首）\n", opts.historyFile, hist.Len())
+		}
+	}
+	defer func() {
+		if hist != nil {
+			if serr := hist.Save(); serr != nil {
+				fmt.Printf("警告: 保存下载历史失败: %v\n", serr)
+			}
+		}
+	}()
+
+	// 增量同步状态：整个批量过程共用一份
+	var st *syncstate.State
+	if opts.useSync {
+		s, serr := syncstate.Load(opts.syncFile)
+		if serr != nil {
+			fmt.Printf("警告: %v\n", serr)
+		}
+		st = s
+	}
+
+	fmt.Printf("批量任务: 共 %d 条，来自 %s\n\n", len(tasks), batchPath)
+
+	for i, t := range tasks {
+		fmt.Printf("=== [%d/%d] %s ===\n", i+1, len(tasks), t.String())
+
+		// 平台配置：命令行未指定平台时用任务文件里写的
+		platform := t.Platform
+		baseURL, cookie, isLite, ok := cfg.PlatformOption(platform)
+		if !ok || baseURL == "" {
+			switch platform {
+			case "qq":
+				baseURL = "https://c.y.qq.com"
+			case "netease":
+				baseURL = "http://music.163.com"
+			case "kugou":
+				baseURL = "https://gateway.kugou.com"
+			}
+		}
+		quality := t.Quality
+		if quality == "" {
+			quality = cfg.Default.Quality
+		}
+
+		svc := newService(platform, baseURL, isLite, cookie, quality)
+		if svc == nil {
+			fmt.Printf("任务失败: 不支持的平台 %s\n\n", platform)
+			continue
+		}
+		// music-lib 客户端拿不到进程级变量，显式挂代理要靠它自己的
+		// 进程级环境变量（SetProcessProxy 已设）；这里对酷狗走 SetProxy。
+		if kg, isKugou := svc.(*client.Kugou); isKugou {
+			applyProxyToClients(opts.proxyURL, kg)
+		}
+
+		songs, err := svc.Search(t.Keyword)
+		if err != nil {
+			fmt.Printf("任务失败: 搜索 %q 出错: %v\n\n", t.Keyword, err)
+			continue
+		}
+		if len(songs) == 0 {
+			fmt.Printf("任务失败: 未找到 %q 相关歌曲\n\n", t.Keyword)
+			continue
+		}
+		// 一行一个任务 = 一首歌：默认只取第一个匹配。#序号 指定第几首
+		//（从 1 起），越界时退回第一首并提示。
+		if t.Index > 1 && t.Index <= len(songs) {
+			songs = []client.Song{songs[t.Index-1]}
+		} else {
+			if t.Index > len(songs) {
+				fmt.Printf("警告: 第 %d 行序号 #%d 超出搜索结果（共 %d 首），改用第 1 首\n", t.Line, t.Index, len(songs))
+			}
+			songs = songs[:1]
+		}
+
+		// 下载历史去重
+		if hist != nil {
+			fresh := history.FilterNew(hist, songs,
+				func(s client.Song) string { return s.Platform },
+				func(s client.Song) string { return s.ID })
+			if skipped := len(songs) - len(fresh); skipped > 0 {
+				fmt.Printf("下载历史命中: 跳过 %d 首已下载\n", skipped)
+			}
+			songs = fresh
+		}
+		// 增量同步（用关键词当歌单标识）
+		if st != nil {
+			fresh := syncstate.NewSongs(st, songs, platform, t.Keyword,
+				func(s client.Song) string { return s.Platform },
+				func(s client.Song) string { return s.ID })
+			if skipped := len(songs) - len(fresh); skipped > 0 {
+				fmt.Printf("增量同步命中: 跳过 %d 首已见过的曲目\n", skipped)
+			}
+			songs = fresh
+		}
+		if len(songs) == 0 {
+			fmt.Println("没有需要下载的新曲目")
+			fmt.Println()
+			continue
+		}
+
+		// 下载（dirName 用关键词，把每个任务分到自己的子目录）
+		runBatchDownloadWithHistory(cfg, svc, nil, nil, songs, t.Keyword, saveDir, opts, tpl, quality, hist, st)
+		fmt.Println()
+	}
+}
+
+// runBatchDownloadWithHistory 是 runBatchDownload 的增强版：
+// 支持并发下载、下载历史去重与增量同步标记。
+func runBatchDownloadWithHistory(cfg *client.Config, svc client.Service,
+	kg *client.Kugou, ml *client.MusicLib,
+	songs []client.Song, dirName string, saveDir string, opts batchOptions, tpl string,
+	quality string, hist *history.History, st *syncstate.State) {
+
+	if len(songs) == 0 {
+		return
+	}
+	targetDir := saveDir
+	if targetDir == "" {
+		targetDir = cfg.Default.SaveDir
+	}
+	if opts.albumDir && dirName != "" {
+		targetDir = filepath.Join(targetDir, dirName)
+	}
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		fail("创建目录失败: %v\n", err)
+	}
+	fmt.Printf("保存目录: %s\n", targetDir)
+
+	if tpl == "" {
+		tpl = "{artist} - {title}"
+	}
+
+	// 逐首准备元数据（歌词、链接）
+	dl := downloader.New(client.DefaultTimeout, opts.concurrency, tpl)
+	dl.SetTrackPrefix(opts.trackPrefix)
+	ad := downloader.NewAlbumDownloader(dl, time.Duration(opts.interval)*time.Second)
+
+	for i := range songs {
+		s := &songs[i]
+		if opts.withLyric {
+			lr, lerr := fetchLyricFor(kg, ml, s)
+			if lerr == nil && lr != nil {
+				s.Lyrics = lr.Lyrics
+				s.Translation = lr.Translation
+				s.KRC = lr.KRC
+				s.SaveLRCFile = opts.lrcFile
+			} else {
+				fmt.Printf("  ⚠️ 歌词获取失败 %s: %v\n", s.Title, lerr)
+			}
+		}
+		u, _, err := songURLWithFallback(svc, s.ID, opts.noFallback, quality)
+		if err != nil {
+			fmt.Printf("  ⚠️ 取链接失败 %s: %v\n", s.Title, err)
+			continue
+		}
+		s.URL = u
+		if info, ierr := svc.GetSongInfo(s.ID); ierr == nil && info.CoverURL != "" {
+			s.CoverURL = info.CoverURL
+		}
+	}
+
+	fmt.Println()
+	// concurrency > 1 时走并发队列，否则保持原来的顺序节流下载。
+	var okCount int
+	var failList []error
+	if opts.concurrency > 1 {
+		okCount, failList, _ = ad.DownloadAlbumConcurrent(songs, targetDir, opts.concurrency)
+	} else {
+		okCount, failList, _ = ad.DownloadAlbum(songs, targetDir)
+	}
+	for _, s := range songs {
+		if hist != nil {
+			hist.Add(s.Platform, s.ID, s.Title, s.Artist, s.Album, "")
+		}
+		if st != nil {
+			st.Mark(s.Platform, collectionKey(svc.Name(), dirName), s.ID)
+		}
+	}
+	fmt.Printf("\n完成: %d/%d 首成功", okCount, len(songs))
+	if len(failList) > 0 {
+		fmt.Printf("，%d 首失败", len(failList))
+	}
+	fmt.Println()
+}
+
+// songURLWithFallback 取下载链接，失败时按音质降级阶梯逐级重试。
+//
+// 为什么不让调用方自己循环：阶梯依赖 MusicLib 的实例状态（SetQuality 会改
+// 后续 GetSongURL 的行为），而 svc 可能是 Kugou/Netease 等非 MusicLib 实现，
+// 把它们统一包在这里，调用方只多传一个 noFallback 开关。
+//
+// fallbackFrom 仅用于日志（例如 "flac"）。返回空字符串表示底层不支持降级，
+// 调用方应回退到原始错误。
+func songURLWithFallback(svc client.Service, songID string, noFallback bool, fallbackFrom string) (string, string, error) {
+	url, err := svc.GetSongURL(songID)
+	if err == nil {
+		return url, fallbackFrom, nil
+	}
+	m, ok := svc.(*client.MusicLib)
+	if !ok || noFallback {
+		return "", fallbackFrom, err
+	}
+	ladder := m.QualityLadder(fallbackFrom)
+	from := fallbackFrom
+	for _, step := range ladder[1:] {
+		if step.Name == from {
+			continue
+		}
+		m.JumpToQuality(step.Name)
+		if u, e := svc.GetSongURL(songID); e == nil {
+			fmt.Printf("  ⚠️  %s\n", client.FormatQualityFallbackLine(from, step, err))
+			return u, step.Name, nil
+		}
+		from = step.Name
+	}
+	return "", fallbackFrom, err
+}
+
+// collectionKey 拼出增量同步的歌单/集合标识（平台名 + 目录名）。
+func collectionKey(platform, dirName string) string {
+	if dirName == "" {
+		return platform + "|default"
+	}
+	return platform + "|" + dirName
 }

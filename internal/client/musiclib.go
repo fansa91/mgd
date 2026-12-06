@@ -53,6 +53,24 @@ const (
 	qqDefaultBaseURL      = "https://c.y.qq.com"
 )
 
+// processProxy 是本进程级代理 URL（nil 表示直连）。
+//
+// 包级函数（kuwoDirectURL / sodaDirectURL / qqVkeyURL / searchSodaFallback）
+// 拿不到 *MusicLib 实例，读这个包级变量。SetProcessProxy 会同时写它和
+// 环境变量，所以 music-lib 内部的请求也走同一代理。
+var processProxy *url.URL
+
+// mlHTTPClient 创建一个给本文件内自建请求用的 http.Client，挂上已配置的代理。
+// 用于 kuwoDirectURL / sodaDirectURL / qqVkeyURL 等绕过 music-lib 的手写请求。
+func mlHTTPClientFor(_ *MusicLib) *http.Client {
+	hc := &http.Client{Timeout: 30 * time.Second}
+	if processProxy == nil {
+		return hc
+	}
+	hc.Transport = &http.Transport{Proxy: http.ProxyURL(processProxy)}
+	return hc
+}
+
 // NewMusicLib 创建一个 music-lib 客户端。
 // platform: kugou | kuwo | netease | qq
 func NewMusicLib(platform, cookie, quality string) *MusicLib {
@@ -221,7 +239,7 @@ func kuwoDirectURL(rid, br string) (string, error) {
 	req.Header.Set("X-Forwarded-For", ip)
 	req.Header.Set("X-Real-IP", ip)
 
-	hc := &http.Client{Timeout: 30 * time.Second}
+	hc := mlHTTPClientFor(nil)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return "", err
@@ -323,7 +341,7 @@ func qqVkeyURL(songMID, quality, cookie string) (string, error) {
 	req.Header.Set("X-Forwarded-For", ip)
 	req.Header.Set("X-Real-IP", ip)
 
-	hc := &http.Client{Timeout: 30 * time.Second}
+	hc := mlHTTPClientFor(nil)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return "", err
@@ -405,7 +423,7 @@ func sodaDirectURL(trackID, cookie string) (string, error) {
 		req.Header.Set("Cookie", cookie)
 	}
 
-	hc := &http.Client{Timeout: 30 * time.Second}
+	hc := mlHTTPClientFor(nil)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return "", err
@@ -520,7 +538,7 @@ func searchSodaFallback(keyword, cookie string) ([]model.Song, error) {
 		req.Header.Set("Cookie", cookie)
 	}
 
-	hc := &http.Client{Timeout: 30 * time.Second}
+	hc := mlHTTPClientFor(nil)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("汽水搜索请求: %w", err)

@@ -64,6 +64,8 @@ func preserveReferer(req *http.Request, via []*http.Request) error {
 //
 // 会将歌曲元数据写入标签（标题、艺术家、专辑、封面、歌词、音轨号等）。
 // 音频数据边下边写（流式），不把整个文件读进内存。
+//
+// 网络闪断时最多重试 3 次，且重试走 HTTP Range 续传（保留 .part 只补剩余字节）。
 func (d *Downloader) Download(song client.Song, saveDir string) (string, error) {
 	if song.URL == "" {
 		return "", fmt.Errorf("%s: 歌曲 %s 没有下载链接，请先调用 GetSongURL", song.Platform, song.Title)
@@ -77,53 +79,16 @@ func (d *Downloader) Download(song client.Song, saveDir string) (string, error) 
 	savePath := filepath.Join(saveDir, filename)
 	tmpPath := savePath + ".part"
 
-	// --- 1) 打开临时文件，开始流式下载 ---
-	tmp, err := os.Create(tmpPath)
+	// --- 1) 下载音频数据（带重试 + Range 续传） ---
+	written, err := d.downloadAudioWithRetry(song.URL, tmpPath, refererFor(song))
 	if err != nil {
 		return "", err
-	}
-	closed := false
-	defer func() {
-		if !closed {
-			tmp.Close()
-		}
-		if err != nil {
-			// 失败时清理半成品
-			os.Remove(tmpPath)
-		}
-	}()
-
-	req, err := http.NewRequest(http.MethodGet, song.URL, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("User-Agent", client.DefaultUA)
-	req.Header.Set("Referer", refererFor(song))
-
-	resp, err := d.httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("download %s: %w", song.Title, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", fmt.Errorf("%s status %d: %s", song.URL, resp.StatusCode, string(body))
-	}
-
-	// --- 2) 流式写入音频数据 ---
-	written, err := io.Copy(tmp, resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("写入音频数据: %w", err)
 	}
 	if written == 0 {
 		return "", fmt.Errorf("下载内容为空")
 	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-	closed = true
 
-	// --- 3) 封面 ---
+	// --- 2) 封面 ---
 	coverData, coverMime := song.CoverData, song.CoverMime
 	if coverData == nil && song.CoverURL != "" {
 		coverData, coverMime, err = d.fetchCover(song.CoverURL)
@@ -133,18 +98,23 @@ func (d *Downloader) Download(song client.Song, saveDir string) (string, error) 
 		}
 	}
 
-	// --- 4) 写入标签 ---
+	// --- 3) 写入标签 ---
 	tag := buildTag(song, coverData, coverMime)
 	if err := applyTagToFile(tmpPath, ext, tag); err != nil {
+		os.Remove(tmpPath)
+		cleanResumeNote(tmpPath)
 		return "", fmt.Errorf("写入标签: %w", err)
 	}
 
-	// --- 5) 原子改名，避免半成品留在目标目录 ---
+	// --- 4) 原子改名，避免半成品留在目标目录 ---
 	if err := os.Rename(tmpPath, savePath); err != nil {
+		os.Remove(tmpPath)
+		cleanResumeNote(tmpPath)
 		return "", err
 	}
+	cleanResumeNote(tmpPath)
 
-	// --- 6) .lrc 边车文件（逐字歌词），用最终文件名 ---
+	// --- 5) .lrc 边车文件（逐字歌词），用最终文件名 ---
 	// 只有 Song.SaveLRCFile 为真时才写；默认 false = 歌词只进标签。
 	if song.KRC != "" && song.SaveLRCFile {
 		lrcPath := strings.TrimSuffix(savePath, ext) + ".lrc"
@@ -176,34 +146,57 @@ func (d *Downloader) StreamDownloadToPath(url, destPath string) (int64, error) {
 	tmpPath := destPath + ".part"
 	const maxRetries = 3
 	var lastErr error
+	var havePart bool
 
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if attempt > 0 {
 			backoff := time.Duration(1<<uint(attempt-1)) * 2 * time.Second // 2s, 4s, 8s
-			fmt.Printf("  重试 %d/%d（等待 %s）...\n", attempt, maxRetries, backoff)
+			// 续传成功过的话提示已下载的体量，让用户知道不是从零开始
+			if havePart {
+				fmt.Printf("  重试 %d/%d（等待 %s，从 %d 字节续传）...\n", attempt, maxRetries, backoff, existingPartSize(tmpPath))
+			} else {
+				fmt.Printf("  重试 %d/%d（等待 %s）...\n", attempt, maxRetries, backoff)
+			}
 			time.Sleep(backoff)
 		}
 
-		written, attemptErr := d.streamOnce(url, tmpPath)
+		var written int64
+		var attemptErr error
+		if attempt == 0 {
+			written, attemptErr = d.streamOnce(url, tmpPath)
+		} else {
+			// 重试走续传：.part 保留上次的字节，只补剩余部分
+			written, attemptErr = d.streamOnceResume(url, tmpPath)
+			havePart = havePart || existingPartSize(tmpPath) > 0
+		}
 		if attemptErr == nil {
 			// 成功：原子改名
 			if err := os.Rename(tmpPath, destPath); err != nil {
+				os.Remove(tmpPath)
 				return 0, fmt.Errorf("重命名文件: %w", err)
 			}
+			cleanResumeNote(tmpPath)
 			return written, nil
 		}
-		// 失败：清理半成品，记录错误
-		os.Remove(tmpPath)
 		lastErr = attemptErr
 		if isNetworkErr(attemptErr) && attempt < maxRetries {
+			// 保留 .part 供下次续传（这正是续传存在的意义）
 			continue
 		}
+		os.Remove(tmpPath)
+		cleanResumeNote(tmpPath)
 		return 0, attemptErr
 	}
+	os.Remove(tmpPath)
+	cleanResumeNote(tmpPath)
 	return 0, fmt.Errorf("重试 %d 次后仍失败: %w", maxRetries, lastErr)
 }
 
 // streamOnce 单次流式下载。成功时调用方负责 Rename；失败时 tmpPath 会被清理。
+// streamOnce 下载一次（不带 Range）。供 StreamDownloadToPath 首次尝试用。
+//
+// 与 streamOnceResume 的区别：这里始终覆盖写 .part，不读旧文件大小。
+// 续传逻辑放在 streamOnceResume，由调用方在重试时选择。
 func (d *Downloader) streamOnce(url, tmpPath string) (int64, error) {
 	tmp, err := os.Create(tmpPath)
 	if err != nil {
@@ -263,6 +256,34 @@ func (d *Downloader) streamOnce(url, tmpPath string) (int64, error) {
 	return written, nil
 }
 
+// streamOnceResume 下载一次，优先尝试从 tmpPath 已存在的字节后续传。
+//
+// 先按本地 .part 大小发 Range 请求；服务端不支持时回退到 streamOnce 的
+// 整段下载。返回的字节数是「本次完整落盘的字节数」（续传时含已存在的部分）。
+func (d *Downloader) streamOnceResume(url, tmpPath string) (int64, error) {
+	offset := existingPartSize(tmpPath)
+	if offset <= 0 {
+		// 没有可续传的字节（或上次 URL 变了），走普通路径
+		return d.streamOnce(url, tmpPath)
+	}
+
+	ok, total, rerr := d.tryResume(url, tmpPath, offset, "", client.DefaultUA)
+	if rerr == errUnsupportedRange {
+		// 服务端不吃 Range：放弃续传，整段重下
+		return d.streamOnce(url, tmpPath)
+	}
+	if !ok {
+		return total, rerr
+	}
+
+	// 续传成功：补一次完整性校验（Content-Range 给了总大小才校验）。
+	if total <= 0 {
+		os.Remove(tmpPath)
+		return 0, fmt.Errorf("下载内容为空")
+	}
+	return total, nil
+}
+
 // isNetworkErr 判断是否为可重试的网络错误。
 func isNetworkErr(err error) bool {
 	if err == nil {
@@ -270,7 +291,7 @@ func isNetworkErr(err error) bool {
 	}
 	// 常见网络错误关键词
 	errStr := strings.ToLower(err.Error())
-	for _, kw := range []string{"connection reset", "timeout", "eof", "dns", "connection refused", "temporary"} {
+	for _, kw := range []string{"connection reset", "timeout", "eof", "dns", "connection refused", "temporary", "unexpected eof", "broken pipe", "connection closed"} {
 		if strings.Contains(errStr, kw) {
 			return true
 		}

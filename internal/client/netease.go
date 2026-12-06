@@ -36,6 +36,18 @@ func NewNetease(opt Option) *Netease {
 
 func (n *Netease) Name() string { return "网易云音乐" }
 
+// SetProxy 为本客户端挂上代理（空串清除）。网易云对云 IP 有 8821 风控，
+// 走代理是常见的规避手段。
+func (n *Netease) SetProxy(proxyURL string) {
+	if proxyURL == "" {
+		n.http.Transport = nil
+		return
+	}
+	if u, err := ParseProxyURL(proxyURL); err == nil && u != nil {
+		n.http.Transport = &http.Transport{Proxy: http.ProxyURL(u)}
+	}
+}
+
 // neteaseSearchResp 对应 /api/search/get 的响应。
 type neteaseSearchResp struct {
 	Code   int `json:"code"`

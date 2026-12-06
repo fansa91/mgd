@@ -21,6 +21,15 @@
 - **歌单分类与我的歌单**：按分类浏览歌单，或列出登录账号的歌单（`-cat` / `-cat-id` / `-my-playlists`）
 - **参数简写**：每个长名都有短别名
 - **配置优先**：命令行 > 配置文件 > 内置默认值
+- **配置多格式**：JSON / TOML / YAML，外加 `config.d/` 覆盖层按文件名排序依次合并
+- **并发下载**：`-concurrency` 控制并发数，专辑下载走并发队列（默认 1 保持节流）
+- **代理支持**：HTTP / HTTPS / SOCKS5 代理，云 IP 被限流时用 `-proxy`
+- **批量任务文件**：一行一首歌（平台 + 关键词 + 音质，可加 `#N` 选第 N 个结果），一次跑完
+- **下载历史 / 去重**：`-history` 记录已下载曲目，避免重复下载
+- **增量同步**：`-sync` 对专辑/歌单只下载没听过的新曲目
+- **音质自动降级**：目标音质拿不到链接时自动往下试一档（`-no-fallback` 可关）
+- **歌词多源回退**：本平台歌词缺失时依次试其他平台，带版本/时长校验避免拿错歌
+- **断点续传**：下载中断后重试走 HTTP `Range` 只补剩余字节，边车记录防止换链接后拼错文件
 - **基于 [`music-lib`](https://github.com/guohuiyuan/music-lib)**：多平台接口封装（搜索/取直链/登录/歌词）构建在该库之上，详见「免责声明」
 
 ---
@@ -95,6 +104,13 @@ go build -o mgd ./cmd/mgd/
 | `-cat-limit` | `-catl` | 歌单分页大小（配合 `-cat-id`/`-my-playlists`，默认 30） |
 | `-my-playlists` | `-mypl` | 列出当前登录账号的用户歌单（需 `-cookie`） |
 | `-login-type` | `-ltype` | 二维码登录方式：`ptlogin2`（默认）\|`wx`（仅 QQ 音乐，配合 `-qr-login`） |
+| `-concurrency` | `-cc` `-jobs` | 并发下载数（默认 1 保持节流；>1 时专辑下载走并发队列） |
+| `-proxy` | `-px` | HTTP/HTTPS/SOCKS5 代理，如 `http://127.0.0.1:7890`（云 IP 被限流时用） |
+| `-batch` | `-bf` | 批量任务文件：每行「平台<分隔符>关键词[<分隔符>音质]」，一次跑完 |
+| `-history` | `-hf` | 下载历史/去重记录文件（默认不记录） |
+| `-sync` | — | 对专辑/歌单启用增量同步：比对远端后只下载未见过的新曲目 |
+| `-sync-file` | `-sf` | 增量同步状态文件（配合 `-sync` 使用） |
+| `-no-fallback` | `-nofb` | 关闭音质自动降级：下载失败时不再尝试下一档可用音质 |
 | `-version` | `-ver` `-V` | 显示版本信息 |
 
 ### 一站式开关
@@ -263,6 +279,111 @@ QQ 音乐的默认二维码走 `ptlogin2`，在云服务器 / 频繁登录环境
 
 ---
 
+### 配置格式与覆盖层
+
+除原来的 `config.json` 外，也支持 **TOML** 与 **YAML**（按扩展名自动识别）：
+
+```bash
+-c config.toml      # 或 config.yaml
+```
+
+另有一个 `config.d/` 覆盖层：把配置的主文件名去掉扩展名，同目录下的 `config.d/` 里放的
+`*.json` / `*.toml` / `*.yaml` / `*.yml` 会**按文件名排序依次合并**，后者胜出。
+适合这样用：主配置入 git，`config.d/` 放本机 cookie 等私有字段。
+
+```text
+config.json
+config.d/
+  10-team.toml      # 团队共享的音质/目录
+  20-local.yaml     # 本机覆盖（不入 git）
+```
+
+忽略项：隐藏文件（`.` 开头）、`~` 结尾的编辑器备份、非配置扩展名、子目录。
+
+合并语义（有意的取舍，JSON/YAML/TOML 都分不清「没写」和「写成空值」）：
+
+- **标量非零才覆盖** —— `index: 0`、`albumInterval: 0` 在覆盖层里等于「不设置」
+- **布尔只能开不能关** —— 想关请改主配置
+- **platforms 按 key 合并** —— 新 key 整个插入，已有 key 逐字段覆盖，不会丢 key
+
+见 [`config.example.toml`](config.example.toml) 与 [`config.example.yaml`](config.example.yaml)。
+
+---
+
+## 批量下载
+
+把任务写进文件，一行一首歌，一次跑完：
+
+```bash
+mgd -batch list.txt
+```
+
+```text
+# 井号开头是注释；分隔符可以是 Tab / 竖线 / 多个空格 / 全角空格
+kugou	海阔天空
+qq	晴天	flac
+netease | 平凡之路 | 320
+migu　　匆匆那年
+```
+
+每行三段：**平台、关键词、音质（可选）**。行末可加 `#N` 选搜索结果里的第 N 首：
+
+```text
+kugou	海阔天空#2      # 取酷狗搜「海阔天空」的第 2 个结果
+```
+
+不写 `#N` 默认取第 1 首；越界会自动回退第 1 首并告警。
+音质留空则用 `-quality` 或配置里的值。
+
+---
+
+## 下载历史与增量同步
+
+```bash
+# 记录下载历史（同一首歌不会重复下载）
+mgd -k 海阔天空 -history ~/.mgd/history.json
+
+# 专辑/歌单增量同步：只下载没听过的新曲目
+mgd -a 12345 -sync -sync-file ~/.mgd/sync.json
+```
+
+- `-history` 记录的是**文件级**去重键（平台 + 歌曲 ID + 音质），换音质仍会重下
+- `-sync` 记录的是**歌单/专辑级**快照，远端下架又上架的曲目会被当成新歌重下
+- 两个文件都是 JSON，损坏时会备份为 `.corrupt-<unix>` 后以空库继续，不会挡住下载
+
+---
+
+## 断点续传
+
+下载中途断网时，`.part` 文件会保留在磁盘上，重试时只补剩余字节：
+
+```text
+  重试 1/3（等待 2s，从 8421376 字节续传）...
+```
+
+续传判定同时满足两条才会启用：
+
+1. `.part` 里已有下载了一半的字节
+2. 这批字节还属于**同一个下载链接**（CDN 直链常带过期签名，URL 一变就从零下）
+
+服务端不支持 `Range` 时自动回退整段下载；`416`（本地偏移超出实际文件）时清掉 `.part` 重下。
+首次失败前的重试间隔为 2s / 4s / 8s，最多 3 次；只有网络类错误才继续试，HTTP 4xx/5xx 立即返回。
+
+---
+
+## 音质自动降级
+
+请求的音质拿不到链接时（版权 / 账号权限 / 平台下线），默认会自动按档位往下试一档：
+
+```bash
+mgd -p qq -k 晴天 -q flac      # flac 没有 → 自动试 320 → 128
+```
+
+各平台的降级阶梯（从高到低）见 `internal/client/quality.go` 里的 `ListQualityOptions`。
+`-no-fallback` 可关掉这个行为，拿不到就报错。
+
+---
+
 ## 登录
 
 三个平台（酷狗 / QQ 音乐 / 网易云）均支持二维码扫码与手机验证码登录，终端直接渲染块字符二维码；另提供浏览器登录页与 PNG 二维码附件。
@@ -318,6 +439,10 @@ cmd/mgd/
 internal/client/
   base.go        Service 接口与 Song 数据结构
   config.go      配置加载/保存
+  config_format.go  TOML/YAML 解析 + config.d 覆盖层
+  proxy.go       代理地址解析与注入（HTTP/HTTPS/SOCKS5）
+  quality.go     音质阶梯推导（自动降级用）
+  lyric_fallback.go  歌词多源回退（含候选校验）
   musiclib.go    music-lib 适配层（酷我/网易云/QQ 搜索、取链接、登录、歌词）
   musiclib_extra.go  music-lib 扩展适配层（链接解析、排行榜/热门、动态音质、歌单分类/用户歌单、VIP 检测、微信扫码）
   kugou.go       酷狗客户端（搜索、登录、取链接、风控）
@@ -340,6 +465,13 @@ internal/downloader/
   downloader.go  下载 + 流式写入 + 标签注入
   stream.go      流式下载辅助
   album.go       专辑队列下载
+  resume.go      断点续传（Range / .part 保留 / 边车 URL 校验）
+internal/batchfile/
+  batchfile.go   批量任务文件解析（一行一首歌，支持 #N）
+internal/history/
+  history.go     下载历史与去重（JSON，原子写）
+internal/syncstate/
+  syncstate.go   专辑/歌单增量同步快照
 docs/
   config.md      配置文件逐项说明
 ```
