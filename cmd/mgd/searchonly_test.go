@@ -15,12 +15,12 @@ func TestSearchOnlySummary(t *testing.T) {
 		noun string
 		want string
 	}{
-		{1, "条结果", "共 1 条结果（-search-only 已启用，未下载）"},
-		{30, "条结果", "共 30 条结果（-search-only 已启用，未下载）"},
-		{5, "个专辑", "共 5 个专辑（-search-only 已启用，未下载）"},
-		{12, "个歌单", "共 12 个歌单（-search-only 已启用，未下载）"},
-		{3, "个 MV", "共 3 个 MV（-search-only 已启用，未下载）"},
-		{0, "个 MV", "共 0 个 MV（-search-only 已启用，未下载）"},
+		{1, "条结果", "共 1 条结果，未下载"},
+		{30, "条结果", "共 30 条结果，未下载"},
+		{5, "个专辑", "共 5 个专辑，未下载"},
+		{12, "个歌单", "共 12 个歌单，未下载"},
+		{3, "个 MV", "共 3 个 MV，未下载"},
+		{0, "个 MV", "共 0 个 MV，未下载"},
 	} {
 		got := searchOnlySummary(tc.n, tc.noun)
 		if got != tc.want {
@@ -34,8 +34,8 @@ func TestSearchOnlySummary(t *testing.T) {
 func TestSearchOnlySummaryStatesNoDownload(t *testing.T) {
 	for _, noun := range []string{"条结果", "个专辑", "个 MV"} {
 		got := searchOnlySummary(7, noun)
-		if !strings.Contains(got, "-search-only") || !strings.Contains(got, "未下载") {
-			t.Errorf("noun=%q 得到 %q，缺少开关名或未下载声明", noun, got)
+		if !strings.Contains(got, "未下载") {
+			t.Errorf("noun=%q 得到 %q，缺少未下载声明", noun, got)
 		}
 	}
 }
@@ -100,5 +100,32 @@ func TestSearchOnlyDefaultsFalse(t *testing.T) {
 	}
 	if searchOnly {
 		t.Error("未显式指定时 -search-only 应为 false，否则会破坏既有下载行为")
+	}
+}
+
+// 摘要行刻意不提 -search-only：走到这里有两种原因（主动传了 -search-only，
+// 还是压根没给 -index），提 flag 名会让人以为自己漏看了某个开关。
+func TestSearchOnlySummaryDoesNotNameAFlag(t *testing.T) {
+	for _, noun := range []string{"条结果", "个专辑", "个 MV"} {
+		got := searchOnlySummary(3, noun)
+		if strings.Contains(got, "-search-only") {
+			t.Errorf("noun=%q 不应出现 flag 名（未传 -search-only 时这句也会用到）: %q", noun, got)
+		}
+	}
+}
+
+// 四个非歌曲消费点共用一句提示：列出的是「合集/MV 清单」而不是可下的
+// 文件，用户得先选编号。措辞要同时点明「没给 -index」和「给法」，
+// 只写「未下载」会让人以为是下载失败了。
+func TestNoIndexHintMentionsFlagAndUsage(t *testing.T) {
+	got := noIndexHint()
+	if !strings.Contains(got, "-index") {
+		t.Error("未提及 -index")
+	}
+	if !strings.Contains(got, "未下载") {
+		t.Error("未说明未下载")
+	}
+	if len(got) > 200 {
+		t.Errorf("提示过长（%d 字节），终端里会折行难看", len(got))
 	}
 }

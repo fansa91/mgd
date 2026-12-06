@@ -30,7 +30,7 @@
 
   "default": {
     "saveDir": ".",
-    "index": 1,
+    "index": "",
     "fileName": "{artist} - {title}",
     "fileNameTemplate": "{artist} - {title}",
     "albumFileName": "{artist} - {title}",

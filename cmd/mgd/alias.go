@@ -11,6 +11,28 @@ import (
 //
 // Go 的 flag 包原生不支持 `-x` 和 `-long` 指向同一个变量，
 // 这里用一个自定义 flag.Value 同时注册长短两个名字：写哪个都改同一个目标。
+// specAliasValue 让 indexSpec 也能享受"一个 flag.Value 注册多个名字"的待遇，
+// 并把"这个参数被显式指定过"写进 set 表（配置文件不再覆盖它）。
+type specAliasValue struct {
+	spec  *indexSpec
+	set   *map[string]bool
+	names []string
+}
+
+func (s *specAliasValue) String() string { return s.spec.String() }
+
+func (s *specAliasValue) Set(v string) error {
+	if err := s.spec.Set(v); err != nil {
+		return err
+	}
+	if s.set != nil {
+		for _, n := range s.names {
+			(*s.set)[n] = true
+		}
+	}
+	return nil
+}
+
 type aliasValue struct {
 	target  *string
 	boolVal *bool
@@ -97,6 +119,22 @@ func (f *flagSet) IntVar(p *int, def int, usage string, names ...string) {
 		return
 	}
 	v := &aliasValue{intVal: p, set: &f.set, names: names}
+	registerAlias(names[0], names[1:])
+	for _, n := range names {
+		f.fs.Var(v, n, usage)
+	}
+}
+
+// SpecVar 注册一个"只存字符串、延迟解析"的 flag 值。
+//
+// 用于 -index 这类需要"命令行优先于配置文件"多源合并的参数：Set 只记录
+// 原始字符串，真正的解析与校验推迟到两个来源都确定之后，这样配置文件里
+// 写坏的值不会在解析阶段就把进程卡死。names[0] 是长名，其余是别名。
+func (f *flagSet) SpecVar(p *indexSpec, usage string, names ...string) {
+	if len(names) == 0 {
+		return
+	}
+	v := &specAliasValue{spec: p, set: &f.set, names: names}
 	registerAlias(names[0], names[1:])
 	for _, n := range names {
 		f.fs.Var(v, n, usage)

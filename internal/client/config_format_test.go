@@ -124,7 +124,7 @@ func assertConfigFields(t *testing.T, cfg *Config) {
 	}
 	want.Default = DefaultConfig{
 		SaveDir:          "/music",
-		Index:            3,
+		Index:            "3",
 		FileName:         "{artist} - {title}",
 		FileNameTemplate: "{artist} - {title}",
 		AlbumFileName:    "{album} - {artist} - {title}",
@@ -198,7 +198,7 @@ func TestLoadConfigAnyMissingFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("配置文件不存在应返回默认值，不应报错: %v", err)
 	}
-	if cfg.Default.SaveDir != "." || cfg.Default.Index != 1 ||
+	if cfg.Default.SaveDir != "." || cfg.Default.Index != "" ||
 		cfg.Default.Quality != "" || cfg.Default.AlbumInterval != 2 {
 		t.Errorf("默认值异常: %+v", cfg.Default)
 	}
@@ -336,8 +336,8 @@ default:
 	if cfg.Default.AlbumInterval != 9 {
 		t.Errorf("albumInterval = %d，期望 9", cfg.Default.AlbumInterval)
 	}
-	if cfg.Default.Index != 5 {
-		t.Errorf("index = %d，期望 5", cfg.Default.Index)
+	if cfg.Default.Index != "5" {
+		t.Errorf("index = %q，期望 \"5\"", cfg.Default.Index)
 	}
 	// 3.3 未被覆盖的字段保持主配置的值（saveDir 来自 10- 层）
 	if cfg.Default.SaveDir != "/layer10" {
@@ -419,7 +419,7 @@ func TestMergeConfigScalarBoolRules(t *testing.T) {
 		},
 	}
 	dst.Default = DefaultConfig{
-		SaveDir: "/base", Index: 2, FileName: "f-base", FileNameTemplate: "ft-base",
+		SaveDir: "/base", Index: "2", FileName: "f-base", FileNameTemplate: "ft-base",
 		AlbumFileName: "af-base", Lyric: true, LRCFile: true, TrackPrefix: true,
 		Quality: "flac", AlbumDir: true, AlbumInterval: 4,
 	}
@@ -430,13 +430,13 @@ func TestMergeConfigScalarBoolRules(t *testing.T) {
 		},
 	}
 	src.Default = DefaultConfig{
-		SaveDir: "/override", Index: 7, FileName: "f-ov", AlbumFileName: "af-ov",
+		SaveDir: "/override", Index: "7", FileName: "f-ov", AlbumFileName: "af-ov",
 		Lyric: false, LRCFile: false, TrackPrefix: false,
 		Quality: "320", AlbumDir: false, AlbumInterval: 0, // 0 = 不覆盖
 	}
 	mergeConfig(dst, src)
 
-	if dst.Default.SaveDir != "/override" || dst.Default.Index != 7 || dst.Default.Quality != "320" {
+	if dst.Default.SaveDir != "/override" || dst.Default.Index != "7" || dst.Default.Quality != "320" {
 		t.Errorf("标量覆盖异常: %+v", dst.Default)
 	}
 	// 未设置的零值字段不应改变原值
@@ -504,7 +504,7 @@ func TestLoadConfigWithOverridesMissingMain(t *testing.T) {
 	if applied != nil {
 		t.Errorf("applied = %v，期望 nil", applied)
 	}
-	if cfg.Default.SaveDir != "." || cfg.Default.Index != 1 {
+	if cfg.Default.SaveDir != "." || cfg.Default.Index != "" {
 		t.Errorf("默认值异常: %+v", cfg.Default)
 	}
 }

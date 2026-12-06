@@ -26,8 +26,13 @@ type PlatformConfig struct {
 type DefaultConfig struct {
 	// SaveDir 是下载目录。默认 "."（当前路径）。
 	SaveDir string `json:"saveDir,omitempty"`
-	// Index 是默认选中的歌曲序号（从 1 开始）。
-	Index int `json:"index,omitempty"`
+	// Index 是默认选中的歌曲序号（从 1 开始）。支持多选写法，与命令行的
+	// -index 同一套语法："3"、"1,3,5"、"1,3-5,8"。空字符串 = 未设置，
+	// 此时 CLI 只搜不下载（0 不再等于"第 1 首"）。
+	//
+	// 类型是 flexIndex（string 的别名）：配置里写 `index: 1` 或
+	// `index: "1,3-5"` 都能解析，见 flexIndex 的各格式 Unmarshal 实现。
+	Index flexIndex `json:"index,omitempty"`
 	// FileName 是单曲文件名模板，支持 {artist}、{title}、{album}、{platform}
 	// 占位符。默认 "{artist} - {title}"。
 	FileName string `json:"fileName,omitempty"`
@@ -82,7 +87,6 @@ func LoadConfig(path string) (*Config, error) {
 				Platforms: make(map[string]PlatformConfig),
 				Default: DefaultConfig{
 					SaveDir:       ".", // 当前路径
-					Index:         1,
 					FileName:      "{artist} - {title}",
 					AlbumFileName: "{artist} - {title}",
 					Lyric:         false,
@@ -106,9 +110,6 @@ func LoadConfig(path string) (*Config, error) {
 	if cfg.Default.SaveDir == "" {
 		cfg.Default.SaveDir = "."
 	}
-	if cfg.Default.Index == 0 {
-		cfg.Default.Index = 1
-	}
 	if cfg.Default.FileNamePattern() == "" {
 		cfg.Default.FileName = "{artist} - {title}"
 	}
@@ -128,8 +129,8 @@ func LoadConfig(path string) (*Config, error) {
 	if !validQuality[cfg.Default.Quality] {
 		return nil, fmt.Errorf("无效音质 %q，可选: 128|320|flac|high|multitrack|magic_*", cfg.Default.Quality)
 	}
-	if cfg.Default.Index < 0 {
-		return nil, fmt.Errorf("index 不能为负数（当前 %d）", cfg.Default.Index)
+	if _, ierr := ParseIndexSpec(string(cfg.Default.Index)); ierr != nil {
+		return nil, fmt.Errorf("index 无效: %w", ierr)
 	}
 	if cfg.Default.AlbumInterval < 0 {
 		return nil, fmt.Errorf("albumInterval 不能为负数（当前 %d）", cfg.Default.AlbumInterval)

@@ -47,18 +47,18 @@ type platformDoc struct {
 
 // defaultDoc 对应 DefaultConfig（逐字段镜像，改 DefaultConfig 时记得同步这里）。
 type defaultDoc struct {
-	SaveDir          string `json:"saveDir,omitempty" toml:"saveDir,omitempty" yaml:"saveDir,omitempty"`
-	Index            int    `json:"index,omitempty" toml:"index,omitempty" yaml:"index,omitempty"`
-	FileName         string `json:"fileName,omitempty" toml:"fileName,omitempty" yaml:"fileName,omitempty"`
-	FileNameTemplate string `json:"fileNameTemplate,omitempty" toml:"fileNameTemplate,omitempty" yaml:"fileNameTemplate,omitempty"`
-	AlbumFileName    string `json:"albumFileName,omitempty" toml:"albumFileName,omitempty" yaml:"albumFileName,omitempty"`
-	Lyric            bool   `json:"lyric,omitempty" toml:"lyric,omitempty" yaml:"lyric,omitempty"`
-	LRCFile          bool   `json:"lrcFile,omitempty" toml:"lrcFile,omitempty" yaml:"lrcFile,omitempty"`
-	TrackPrefix      bool   `json:"trackPrefix,omitempty" toml:"trackPrefix,omitempty" yaml:"trackPrefix,omitempty"`
-	Quality          string `json:"quality,omitempty" toml:"quality,omitempty" yaml:"quality,omitempty"`
-	AlbumDir         bool   `json:"albumDir,omitempty" toml:"albumDir,omitempty" yaml:"albumDir,omitempty"`
-	AlbumInterval    int    `json:"albumInterval,omitempty" toml:"albumInterval,omitempty" yaml:"albumInterval,omitempty"`
-	ProxyURL         string `json:"proxyUrl,omitempty" toml:"proxyUrl,omitempty" yaml:"proxyUrl,omitempty"`
+	SaveDir          string    `json:"saveDir,omitempty" toml:"saveDir,omitempty" yaml:"saveDir,omitempty"`
+	Index            flexIndex `json:"index,omitempty" toml:"index,omitempty" yaml:"index,omitempty"`
+	FileName         string    `json:"fileName,omitempty" toml:"fileName,omitempty" yaml:"fileName,omitempty"`
+	FileNameTemplate string    `json:"fileNameTemplate,omitempty" toml:"fileNameTemplate,omitempty" yaml:"fileNameTemplate,omitempty"`
+	AlbumFileName    string    `json:"albumFileName,omitempty" toml:"albumFileName,omitempty" yaml:"albumFileName,omitempty"`
+	Lyric            bool      `json:"lyric,omitempty" toml:"lyric,omitempty" yaml:"lyric,omitempty"`
+	LRCFile          bool      `json:"lrcFile,omitempty" toml:"lrcFile,omitempty" yaml:"lrcFile,omitempty"`
+	TrackPrefix      bool      `json:"trackPrefix,omitempty" toml:"trackPrefix,omitempty" yaml:"trackPrefix,omitempty"`
+	Quality          string    `json:"quality,omitempty" toml:"quality,omitempty" yaml:"quality,omitempty"`
+	AlbumDir         bool      `json:"albumDir,omitempty" toml:"albumDir,omitempty" yaml:"albumDir,omitempty"`
+	AlbumInterval    int       `json:"albumInterval,omitempty" toml:"albumInterval,omitempty" yaml:"albumInterval,omitempty"`
+	ProxyURL         string    `json:"proxyUrl,omitempty" toml:"proxyUrl,omitempty" yaml:"proxyUrl,omitempty"`
 }
 
 // toConfig 把影子结构转成正式 Config。
@@ -106,9 +106,6 @@ func applyConfigDefaults(cfg *Config) (*Config, error) {
 	if cfg.Default.SaveDir == "" {
 		cfg.Default.SaveDir = "." // 当前路径
 	}
-	if cfg.Default.Index == 0 {
-		cfg.Default.Index = 1
-	}
 	if cfg.Default.FileNamePattern() == "" {
 		cfg.Default.FileName = "{artist} - {title}"
 	}
@@ -134,8 +131,8 @@ func validateConfig(cfg *Config) error {
 	if !validQuality[cfg.Default.Quality] {
 		return fmt.Errorf("无效音质 %q，可选: 128|320|flac|high|multitrack|magic_*", cfg.Default.Quality)
 	}
-	if cfg.Default.Index < 0 {
-		return fmt.Errorf("index 不能为负数（当前 %d）", cfg.Default.Index)
+	if _, ierr := ParseIndexSpec(string(cfg.Default.Index)); ierr != nil {
+		return fmt.Errorf("index 无效: %w", ierr)
 	}
 	if cfg.Default.AlbumInterval < 0 {
 		return fmt.Errorf("albumInterval 不能为负数（当前 %d）", cfg.Default.AlbumInterval)
@@ -410,7 +407,7 @@ func mergeConfig(dst, src *Config) {
 	if s.SaveDir != "" {
 		d.SaveDir = s.SaveDir
 	}
-	if s.Index != 0 {
+	if s.Index != "" {
 		d.Index = s.Index
 	}
 	if s.FileName != "" {

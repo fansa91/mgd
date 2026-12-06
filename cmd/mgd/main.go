@@ -62,10 +62,23 @@ func linkFormatHint(platform string) string {
 	}
 }
 
-// searchOnlySummary 是 -search-only 的收尾行：告诉用户搜到多少条、以及这里主动跳过了下载。
+// noIndexHint 是「列出候选但用户没给 -index」时的提示行。
+//
+// 出现在四个非歌曲消费点（用户歌单、分类歌单、MV 搜索、专辑/歌单目录）：
+// 这些路径列出的不是可下载的文件，而是「合集/MV 清单」，
+// 用户得先选一个编号才能继续。措辞与歌曲搜索略有不同 ——
+// 这里要说明的是「选哪一项」，不是「下不下」。
+func noIndexHint() string {
+	return "\n未指定编号（-index），未下载。可加 -index 1 或使用 -search-only 只看列表。"
+}
+
+// searchOnlySummary 是「搜完就停」的收尾行：告诉用户搜到多少条、以及这里没有下载。
 // noun 用「条」计歌曲，用「个」计专辑/歌单/MV。
+//
+// 文案刻意不提 -search-only：走到这里有两种原因（主动传了 -search-only，
+// 还是压根没给 -index），说「已启用」会让人以为漏看了某个 flag。
 func searchOnlySummary(n int, noun string) string {
-	return fmt.Sprintf("共 %d %s（-search-only 已启用，未下载）", n, noun)
+	return fmt.Sprintf("共 %d %s，未下载", n, noun)
 }
 
 func main() {
@@ -79,7 +92,10 @@ func main() {
 	var qrFile, quality, albumID, playlistID, searchType, mvID, mvKeyword, mvSaveDir string
 	var link, topID, catID string
 	var hotLimit, catPage, catLimit int
-	var index, qrWait, albumInterval int
+	// index 从 int 升级为字符串："3"、"1,3,5"、"1,3-5,8" 都接受。
+	// 空字符串 = 未指定（此时看配置文件；配置也没有 = 只搜不下载）。
+	var index indexSpec
+	var qrWait, albumInterval int
 	var isLite, login, qrLogin, withLyric, lrcFile, albumDir, trackPrefix, allMeta, flatAlbum bool
 	var showTop, showHot, showCat, showMyPL bool
 	var loginType string
@@ -96,7 +112,8 @@ func main() {
 	fs.StringVar(&configPath, defaultConfigPath, "配置文件路径", "config", "c")
 	fs.StringVar(&platform, "", "平台：qq|netease|kugou|kuwo|migu|soda", "platform", "p")
 	fs.StringVar(&keyword, "", "搜索关键词", "keyword", "k", "kw")
-	fs.IntVar(&index, 0, "要下载的歌曲编号（从1开始，0表示使用配置文件默认值）", "index", "i", "n")
+	// 说明里点明「不给就不下」：这是新的默认行为，老用户最需要知道的变化。
+	fs.SpecVar(&index, "要下载的歌曲编号：单个 3、多个 1,3,5、区间 1,3-5,8（省略则不下载，仅搜索）", "index", "i", "n")
 	fs.StringVar(&saveDir, "", "保存目录（空表示使用配置文件默认值）", "save-dir", "d", "out", "o")
 	fs.BoolVar(&isLite, false, "酷狗概念版", "is-lite", "lite", "L")
 	fs.StringVar(&cookie, "", "登录 Cookie（酷狗等平台需要登录才能下载）", "cookie", "ck")
@@ -180,6 +197,24 @@ func main() {
 			} else {
 				fmt.Printf("配置文件: %s\n", configPath)
 			}
+		}
+	}
+
+	// 编号选择：命令行 > 配置文件 > 不下载。
+	// 解析放在这里而不是 flag.Parse 后，因为配置文件也贡献一份候选值，
+	// 要等两份都拿到才能决定最终选哪几个编号。
+	if !index.set() && string(cfg.Default.Index) != "" {
+		if serr := index.Set(string(cfg.Default.Index)); serr != nil {
+			fail("配置里的 index 无效: %v\n", serr)
+		}
+	}
+	if index.set() {
+		if _, perr := index.parse(); perr != nil {
+			from := "-index"
+			if !setFlags["index"] {
+				from = "配置里的 index"
+			}
+			fail("%s 无效: %v\n", from, perr)
 		}
 	}
 
@@ -612,14 +647,12 @@ func main() {
 			for i, pl := range pls {
 				fmt.Printf("  %d) %s [%s]\n", i+1, pl.Name, pl.ID)
 			}
-			selIdx := index
-			if selIdx == 0 {
-				selIdx = cfg.Default.Index
+			idx := pickIndices(index.raw, len(pls), false, "歌单")
+			if len(idx) == 0 {
+				fmt.Println(noIndexHint())
+				os.Exit(0)
 			}
-			if selIdx < 1 || selIdx > len(pls) {
-				fail("\n无效编号 %d，范围 1-%d\n", selIdx, len(pls))
-			}
-			sel := pls[selIdx-1]
+			sel := pls[idx[0]-1]
 			songs, err := m.PlaylistSongs(sel.ID)
 			if err != nil {
 				fail("获取歌单歌曲失败: %v\n", err)
@@ -660,14 +693,12 @@ func main() {
 			for i, pl := range pls {
 				fmt.Printf("  %d) %s [%s]\n", i+1, pl.Name, pl.ID)
 			}
-			selIdx := index
-			if selIdx == 0 {
-				selIdx = cfg.Default.Index
+			idx := pickIndices(index.raw, len(pls), false, "歌单")
+			if len(idx) == 0 {
+				fmt.Println(noIndexHint())
+				os.Exit(0)
 			}
-			if selIdx < 1 || selIdx > len(pls) {
-				fail("\n无效编号 %d，范围 1-%d\n", selIdx, len(pls))
-			}
-			sel := pls[selIdx-1]
+			sel := pls[idx[0]-1]
 			songs, err := m.PlaylistSongs(sel.ID)
 			if err != nil {
 				fail("获取歌单歌曲失败: %v\n", err)
@@ -962,14 +993,12 @@ func main() {
 				fmt.Printf("\n%s\n", searchOnlySummary(len(mvs), "个 MV"))
 				return
 			}
-			selIdx := index
-			if selIdx == 0 {
-				selIdx = cfg.Default.Index
+			idx := pickIndices(index.raw, len(mvs), false, "MV")
+			if len(idx) == 0 {
+				fmt.Println(noIndexHint())
+				os.Exit(0)
 			}
-			if selIdx < 1 || selIdx > len(mvs) {
-				fail("\n无效编号 %d，范围 1-%d\n", selIdx, len(mvs))
-			}
-			mvID = mvs[selIdx-1].ID
+			mvID = mvs[idx[0]-1].ID
 		}
 
 		// 获取 MV 链接
@@ -1086,14 +1115,12 @@ func main() {
 			return
 		}
 
-		selIdx := index
-		if selIdx == 0 {
-			selIdx = cfg.Default.Index
+		idx := pickIndices(index.raw, len(pls), false, "专辑/歌单")
+		if len(idx) == 0 {
+			fmt.Println(noIndexHint())
+			os.Exit(0)
 		}
-		if selIdx < 1 || selIdx > len(pls) {
-			fail("\n无效编号 %d，范围 1-%d\n", selIdx, len(pls))
-		}
-		sel := pls[selIdx-1]
+		sel := pls[idx[0]-1]
 
 		// 下载选中的专辑/歌单（与 -a / -l 共用 runBatchDownload）
 		fmt.Printf("\n正在获取 %s [%s] 的歌曲列表 ...\n", sel.Name, sel.ID)
@@ -1149,26 +1176,76 @@ func main() {
 		return
 	}
 
-	// 确定下载索引
-	selIdx := index
-	if selIdx == 0 {
-		selIdx = cfg.Default.Index
+	// 确定下载索引。空 = 没说要下哪首 = 新的默认行为：只搜不下载。
+	idx := pickIndices(index.raw, len(songs), true, "歌曲")
+	if len(idx) == 0 {
+		fmt.Printf("\n%s\n", searchOnlySummary(len(songs), "条结果"))
+		fmt.Println("提示: 加 -index <编号> 才会下载，例如 -index 1 或 -index 1,3-5")
+		return
 	}
-	if selIdx < 1 || selIdx > len(songs) {
-		fail("\n无效编号 %d，范围 1-%d\n", selIdx, len(songs))
-	}
-	song := songs[selIdx-1]
 
+	var picked []client.Song
+	for _, n := range idx {
+		picked = append(picked, songs[n-1])
+	}
+	if len(picked) == 1 {
+		// 单首：沿用旧版路径，失败即 fail（退出码非 0），输出格式一字不变。
+		// 老脚本靠「失败就非 0」判断成败，不能悄悄变成「打警告后 return 0」。
+		if err := downloadOneSong(svc, picked[0], platform, withLyric, lrcFile, saveDir, fileName, cfg); err != nil {
+			fail("%v\n", err)
+		}
+		return
+	}
+
+	// 多首：逐首独立处理。单首失败不中断整批 —— 选 8 首时第 3 首没版权，
+	// 用户仍然想要另外 7 首；失败在末尾汇总。
+	fmt.Printf("\n共选中 %d 首，开始下载:\n", len(picked))
+	targetDir := saveDir
+	if targetDir == "" {
+		targetDir = cfg.Default.SaveDir
+	}
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		fail("创建目录失败: %v\n", err)
+	}
+	okCount := 0
+	var errs []error
+	for i, s := range picked {
+		fmt.Printf("\n[%d/%d] %s - %s\n", i+1, len(picked), s.Artist, s.Title)
+		if err := downloadOneSong(svc, s, platform, withLyric, lrcFile, saveDir, fileName, cfg); err != nil {
+			fmt.Printf("  ⚠️  %v\n", err)
+			errs = append(errs, fmt.Errorf("%s - %s: %w", s.Artist, s.Title, err))
+			continue
+		}
+		okCount++
+	}
+	fmt.Printf("\n完成: %d/%d 首成功", okCount, len(picked))
+	if len(errs) > 0 {
+		fmt.Printf("，%d 首失败", len(errs))
+	}
+	fmt.Println()
+	// 全失败时退出码非 0：批量路径对单首失败是容错的（继续下完其余的），
+	// 但「一首都没成」必须让调用方看见 —— 否则 CI/脚本里
+	// -index 1,3 全挂却返回成功，等于静默吞错。
+	if okCount == 0 {
+		fail("选中 %d 首全部失败\n", len(picked))
+	}
+}
+
+// downloadOneSong 完成一首歌的完整下载：取链接（含 VIP 提示）→ 歌词 →
+// 封面元数据 → 落盘。返回 error 而不调用 fail，好让多选路径逐首容错。
+//
+// 单首路径把这里返回的 error 直接交给 fail，输出与旧版一致。
+func downloadOneSong(svc client.Service, song client.Song, platform string, withLyric, lrcFile bool, saveDir, fileName string, cfg *client.Config) error {
 	fmt.Printf("正在获取下载链接: %s - %s ...\n", song.Artist, song.Title)
 	url, err := svc.GetSongURL(song.ID)
 	if err != nil {
 		// VIP 检测提示：kugou/soda 取链失败时查一下 cookie 是否 VIP，给出明确原因。
 		if m, ok := svc.(*client.MusicLib); ok && (platform == "kugou" || platform == "soda") {
 			if isVip, verr := m.IsVipAccount(); verr == nil && !isVip {
-				fail("获取下载链接失败: %v\n  提示: 当前 %s 账号非 VIP，高音质直链需要登录态（可用 -qr-login 扫码）\n", err, m.Name())
+				return fmt.Errorf("获取下载链接失败: %v\n  提示: 当前 %s 账号非 VIP，高音质直链需要登录态（可用 -qr-login 扫码）", err, m.Name())
 			}
 		}
-		fail("获取下载链接失败: %v\n", err)
+		return fmt.Errorf("获取下载链接失败: %v", err)
 	}
 	song.URL = url
 	fmt.Printf("下载链接: %s\n", url)
@@ -1199,7 +1276,7 @@ func main() {
 	}
 
 	// 补齐封面等元数据（部分平台在取链接时才能拿到封面地址）
-	if info, err := svc.GetSongInfo(song.ID); err == nil {
+	if info, ierr := svc.GetSongInfo(song.ID); ierr == nil {
 		if info.CoverURL != "" {
 			song.CoverURL = info.CoverURL
 		}
@@ -1209,22 +1286,102 @@ func main() {
 		}
 	}
 
-	// 确定保存目录
 	targetDir := saveDir
 	if targetDir == "" {
 		targetDir = cfg.Default.SaveDir
 	}
-
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
-		fail("创建目录失败: %v\n", err)
+		return fmt.Errorf("创建目录失败: %v", err)
 	}
 
 	dl := downloader.New(client.DefaultTimeout, 3, fileName)
 	path, err := dl.Download(song, targetDir)
 	if err != nil {
-		fail("下载失败: %v\n", err)
+		return fmt.Errorf("下载失败: %v", err)
 	}
 	fmt.Printf("✅ 下载完成: %s\n", path)
+	return nil
+}
+
+// resolveIndices 把 -index（命令行 + 配置文件合并后的字符串）解成一组序号。
+//
+// 空 spec 表示「没说要下哪首」：返回 nil、nil，由调用方决定是退出还是逐个
+// 处理。解析失败时把错误原样带回，调用方用 fail 报出去。
+//
+// 为什么不让调用方自己 split(",")："1,3-5,8" 里的区间需要展开，五处
+// 消费点各写一遍必然会出现不一致的边界处理，集中在一个人手里测一次就够。
+func resolveIndices(spec string) ([]int, error) {
+	return client.ParseIndexSpec(spec)
+}
+
+// pickIndices 是消费点最常用的一步：解出序号、校验上界、把 spec 里的
+// 非法早退变成 fail()。upper 是候选列表长度（结果数 / 专辑数）。
+//
+// multiple 为真时放行多选（歌曲搜索结果）；为假时只允许一个编号 ——
+// 专辑/歌单/MV 选择路径的后续动作是「取这个合集的歌曲列表」或「取这个
+// MV 的地址」，天然一次只能做一个，多选会给用户"只下了第一个"的错觉。
+//
+// 计算全在 filterIndices 里（纯函数、可测），这里只负责把它返回的
+// 「丢弃清单」打印出来并决定是否退出。
+func pickIndices(spec string, upper int, multiple bool, noun string) []int {
+	idx, err := resolveIndices(spec)
+	if err != nil {
+		fail("无效编号 %q: %v\n", spec, err)
+	}
+	if len(idx) == 0 {
+		// 未指定：调用方各自决定（多数情况是"只搜不下载"后退出）。
+		return nil
+	}
+	if !multiple && len(idx) > 1 {
+		fail("%s 选择只支持单个编号（收到 %q，含 %d 个）。\n"+
+			"  提示: %s 的 -index 多选暂未支持，可改用 -batch 批量文件逐条下载。\n", noun, spec, len(idx), noun)
+	}
+	kept, dropped := filterIndices(idx, upper, multiple)
+	if len(dropped) > 0 {
+		fmt.Printf("提示: 编号 ")
+		for i, n := range dropped {
+			if i > 0 {
+				fmt.Print("、")
+			}
+			fmt.Printf("%d", n)
+		}
+		fmt.Printf(" 超出范围 1-%d，已跳过\n", upper)
+	}
+	if len(kept) == 0 {
+		fail("\n没有可下载的编号（范围 1-%d，收到 %q）\n", upper, spec)
+	}
+	return kept
+}
+
+// filterIndices 按 upper 过滤序号，返回「留下的」与「丢掉的」两份。
+//
+// 越界处理按「单/多选」分流：
+//
+//   - 单选（multiple=false）语义是全有或全无：丢掉的非空就代表整批作废，
+//     调用方收到 kept 为空即应退出 —— -index 8 而只有 4 条时这是明确的
+//     用户错误，不能悄悄帮用户换一个编号。
+//   - 多选（multiple=true）则是「尽量下”：丢掉的只是越界项，合法的照下。
+//     搜索结果条数随时在变，昨天写下的 -index 1,3-5,8 今天可能只回来
+//     6 条，此时用户要的是能下的几首，而不是整条命令失败。
+//
+// idx 已由 ParseIndexSpec 保证是升序、去重、全为正整数的。
+func filterIndices(idx []int, upper int, multiple bool) (kept, dropped []int) {
+	if !multiple {
+		for _, n := range idx {
+			if n < 1 || n > upper {
+				return nil, idx // 整批作废，dropped 非空即信号
+			}
+		}
+		return idx, nil
+	}
+	for _, n := range idx {
+		if n < 1 || n > upper {
+			dropped = append(dropped, n)
+			continue
+		}
+		kept = append(kept, n)
+	}
+	return kept, dropped
 }
 
 // cliOptions 汇总那些需要「命令行覆盖配置文件」的开关。
