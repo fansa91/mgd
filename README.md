@@ -18,7 +18,7 @@
 - **二维码扫码登录**：酷狗 / QQ 音乐 / 网易云三平台均支持，终端直接渲染块字符二维码，手机 App 即扫
 - **参数简写**：每个长名都有短别名
 - **配置优先**：命令行 > 配置文件 > 内置默认值
-- **基于 [`music-lib`](https://github.com/guohuiyuan/music-lib)**：多平台接口封装（搜索/取直链/登录/歌词）构建在该库之上，详见「致谢 / 依赖」
+- **基于 [`music-lib`](https://github.com/guohuiyuan/music-lib)**：多平台接口封装（搜索/取直链/登录/歌词）构建在该库之上，详见「免责声明」致谢/依赖
 
 ---
 
@@ -316,13 +316,11 @@ docs/
 - [L-1124/QQMusicApi](https://github.com/L-1124/QQMusicApi) —— GNU GPL v3.0
 - [NeteaseCloudMusicApiEnhanced/api-enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced)
 
----
+### 致谢 / 依赖
 
-## 致谢 / 依赖
+核心能力基于 [`github.com/guohuiyuan/music-lib`](https://github.com/guohuiyuan/music-lib)：酷我 / 网易云 / QQ / 酷狗（部分）/ 咪咕 / Soda 的搜索、取直链、登录、歌词等底层接口封装，均构建在 `music-lib` 之上（`internal/client/musiclib.go` 适配层）。其 IP 伪装、免登录高音质直链、`xui.ptlogin2` 二维码登录等方案，直接决定了本工具在云服务器环境下的可用性；该依赖也是 `go.mod` 最低要求 **Go 1.25** 的来源。
 
-- **核心能力来自 [`github.com/guohuiyuan/music-lib`](https://github.com/guohuiyuan/music-lib)**：本项目的酷我 / 网易云 / QQ / 酷狗（部分）/ 咪咕 / Soda 的搜索、取直链、登录、歌词等底层接口封装，均构建在 `music-lib` 之上（`internal/client/musiclib.go` 适配层）。其 IP 伪装、免登录高音质直链、`xui.ptlogin2` 二维码登录等方案，直接决定了本工具在云服务器环境下的可用性。
-  - 该依赖也是 `go.mod` 最低要求 **Go 1.25** 的来源（见下方「环境要求」）。
-- **终端二维码渲染**：`github.com/skip2/go-qrcode`（块字符 █ ▀ ▄，约 40 列宽，手机 App 扫码枪均可识别）。
+终端二维码渲染使用 [`github.com/skip2/go-qrcode`](https://github.com/skip2/go-qrcode)（块字符 █ ▀ ▄，约 40 列宽，手机 App 扫码枪均可识别）。
 
 ---
 

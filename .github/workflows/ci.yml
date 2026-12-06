@@ -1,10 +1,11 @@
 name: CI
 
 on:
+  # 打 tag 时触发（release 前校验：gofmt / vet / test 全绿）
   push:
-    branches: [main, master]
-  pull_request:
-    branches: [main, master]
+    tags:
+      - "v*"
+      - "release-*"
 
 jobs:
   lint:
