@@ -90,7 +90,10 @@ func main() {
 	var proxyURL, batchFile, historyFile, syncStateFile string
 	var noFallback, useSync bool
 
-	fs.StringVar(&configPath, "config.json", "配置文件路径", "config", "c")
+	// 配置文件默认位置按平台解析到系统用户配置目录（见 client.ResolveConfigPath），
+	// 命令行显式给了 -config 就以命令行为准，这里只是默认值。
+	defaultConfigPath, configPathSource := client.ResolveConfigPath()
+	fs.StringVar(&configPath, defaultConfigPath, "配置文件路径", "config", "c")
 	fs.StringVar(&platform, "", "平台：qq|netease|kugou|kuwo|migu|soda", "platform", "p")
 	fs.StringVar(&keyword, "", "搜索关键词", "keyword", "k", "kw")
 	fs.IntVar(&index, 0, "要下载的歌曲编号（从1开始，0表示使用配置文件默认值）", "index", "i", "n")
@@ -165,6 +168,19 @@ func main() {
 	}
 	for _, name := range appliedOverrides {
 		fmt.Printf("已应用配置覆盖: %s\n", name)
+	}
+	// 让用户知道配置/cookie 实际落在哪：默认位置、显式指定、还是旧版工作目录回退。
+	if !setFlags["config"] {
+		switch configPathSource {
+		case "cwd-legacy":
+			fmt.Printf("配置文件: %s（旧版工作目录配置；用 -config 迁移到系统默认位置）\n", configPath)
+		default:
+			if _, statErr := os.Stat(configPath); os.IsNotExist(statErr) {
+				fmt.Printf("配置文件: %s（不存在，首次登录会自动创建）\n", configPath)
+			} else {
+				fmt.Printf("配置文件: %s\n", configPath)
+			}
+		}
 	}
 
 	// -sync 未指定 -sync-file 时给一个默认路径（与配置文件同目录），

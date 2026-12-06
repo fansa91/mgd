@@ -3,6 +3,23 @@
 `config.example.json` 是可直接使用的配置模板（纯 JSON，无注释）。
 本文件逐项解释每个字段。
 
+## 配置文件位置
+
+不传 `-c` 时，配置文件放在系统的标准用户配置目录：
+
+| 系统 | 路径 |
+| --- | --- |
+| macOS | `~/Library/Application Support/mgd/config.json` |
+| Windows | `%AppData%\mgd\config.json`（`AppData` 缺失时退回 `%UserProfile%\.config\mgd`） |
+| Linux | `$XDG_CONFIG_HOME/mgd/config.json`，未设时 `~/.config/mgd/config.json` |
+
+优先级：**`MGD_CONFIG` 环境变量 > 平台默认位置 > 工作目录旧 `config.json`（向后兼容）**。
+
+- `XDG_CONFIG_HOME` 必须是绝对路径，相对值按规范忽略
+- 默认位置还没有配置、而当前目录有 `config.json` 时先沿用旧那份，并在启动时提示迁移
+- 目录不存在时在首次写 cookie 前自动创建（`0700`）
+- `config.d/` 覆盖层与 `.sync.json` 都在主配置所在目录，跟着一起走
+
 ## 优先级
 
 ```

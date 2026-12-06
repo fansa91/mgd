@@ -78,7 +78,7 @@ go build -o mgd ./cmd/mgd/
 
 | 长名 | 简写 | 说明 |
 |---|---|---|
-| `-config` | `-c` | 配置文件路径（默认 `config.json`） |
+| `-config` | `-c` | 配置文件路径（默认取系统配置目录，见[上面的说明](#默认位置按系统)） |
 | `-platform` | `-p` | 平台：`qq` \| `netease` \| `kugou` \| `kuwo` \| `migu` \| `soda` |
 | `-keyword` | `-k` `-kw` | 搜索关键词 |
 | `-index` | `-i` `-n` | 要下载的歌曲编号（从 1 开始，0 表示用配置默认值） |
@@ -289,6 +289,33 @@ QQ 音乐的默认二维码走 `ptlogin2`，在云服务器 / 频繁登录环境
 ```
 
 `platforms.kugou.cookie` / `isLite` / `device` 会在登录成功后自动写入，不需要手填。
+
+#### 默认位置（按系统）
+
+不传 `-config` 时，配置放在各系统的标准用户配置目录 —— 这样无论在哪个目录执行
+`mgd`，读到的都是同一份配置和登录态：
+
+| 系统 | 路径 |
+| --- | --- |
+| macOS | `~/Library/Application Support/mgd/config.json` |
+| Windows | `%AppData%\mgd\config.json`（`AppData` 缺失时退回 `%UserProfile%\.config\mgd`） |
+| Linux | `$XDG_CONFIG_HOME/mgd/config.json`，未设 `XDG_CONFIG_HOME` 时 `~/.config/mgd/config.json` |
+
+优先级：**`MGD_CONFIG` 环境变量 > 平台默认位置 > 工作目录旧 `config.json`（向后兼容）**。
+
+```bash
+# 显式指定完整路径（覆盖一切默认解析）
+MGD_CONFIG=~/my-mgd.json mgd -p kugou -k "海阔天空"
+
+# 仍然可以用 -config 指定任意路径
+mgd -c ./config.toml
+```
+
+**向后兼容**：如果默认位置还没有配置文件、而当前目录有一份 `config.json`，
+就继续用当前目录那份，老配置和登录态不会突然失效；启动时会提示并建议迁移。
+
+目录不存在时会在首次登录写 cookie 前自动创建（权限 `0700`）。
+`config.d/` 覆盖层与 `.sync.json` 状态文件都跟着主配置所在目录走，一起搬到新位置。
 
 ---
 

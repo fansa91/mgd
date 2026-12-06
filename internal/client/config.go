@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
 // Config 是应用程序的配置结构。
@@ -137,10 +138,17 @@ func LoadConfig(path string) (*Config, error) {
 }
 
 // SaveConfig 将配置保存到文件。
+// 配置默认放在系统用户配置目录（见 configpath.go），首次写入时目录可能还不存在，
+// 所以这里先确保父目录存在。
 func SaveConfig(path string, cfg *Config) error {
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
+	}
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
 	}
 	return os.WriteFile(path, data, 0o644)
 }
