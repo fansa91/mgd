@@ -3,6 +3,7 @@ package id3
 import (
 	"encoding/binary"
 	"os"
+	"unicode/utf16"
 )
 
 // ID3v2.3 标签编码器。
@@ -164,17 +165,27 @@ func textFrame(frameID, text string) ([]byte, error) {
 	if encoding == 0x01 {
 		content = append(content, 0x01)
 		content = append(content, 0xFF, 0xFE) // UTF-16 BOM
-		for _, r := range text {
-			b := make([]byte, 2)
-			binary.LittleEndian.PutUint16(b, uint16(r))
-			content = append(content, b...)
-		}
+		content = append(content, utf16LEBytes(text)...)
 	} else {
 		content = append(content, 0x00)
 		content = append(content, textBytes...)
 	}
 
 	return frameFrame(frameID, content)
+}
+
+// utf16LEBytes 把一个字符串编码成 UTF-16LE 字节序列。
+// 用 utf16.Encode 而不是 uint16(r) 直接转 —— emoji 等超出 BMP 的
+// 字符在 UTF-16 里是一个代理对（两个码元），直接截断会丢字。
+func utf16LEBytes(text string) []byte {
+	units := utf16.Encode([]rune(text))
+	out := make([]byte, 0, len(units)*2)
+	for _, u := range units {
+		b := make([]byte, 2)
+		binary.LittleEndian.PutUint16(b, u)
+		out = append(out, b...)
+	}
+	return out
 }
 
 // formatTrack 组合音轨/碟片字段，形如 "3/11"。
@@ -197,14 +208,13 @@ func lyricsFrame(descriptor, text string) ([]byte, error) {
 	var content []byte
 	content = append(content, 0x01)     // UTF-16 with BOM
 	content = append(content, "chi"...) // 语言：中文
-	content = append(content, 0x00)     // 内容描述符结束符
-	content = append(content, []byte(descriptor)...)
-	content = append(content, 0x00)
-	for _, r := range text {
-		b := make([]byte, 2)
-		binary.LittleEndian.PutUint16(b, uint16(r))
-		content = append(content, b...)
-	}
+	// 描述符与文本都用 UTF-16。描述符的结束符必须是 2 字节 0x0000 ——
+	// 写 1 字节会让解析器少读半个字符，后面的歌词全部偏移错乱。
+	content = append(content, 0xFF, 0xFE) // 描述符从此开始，UTF-16 BOM
+	content = append(content, utf16LEBytes(descriptor)...)
+	content = append(content, 0x00, 0x00) // 描述符结束符（UTF-16 双字节）
+	content = append(content, 0xFF, 0xFE) // 文本的 BOM
+	content = append(content, utf16LEBytes(text)...)
 	return frameFrame("USLT", content)
 }
 
